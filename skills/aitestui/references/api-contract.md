@@ -26,8 +26,9 @@ Content-Type: application/json
 ### 3) 轮询终态
 `GET /test-runs/get?id=<runId>` → `data` 是 TestRunEntity：
 - `status`：`queued|running|passed|failed|cancelled`（后三者为终态）；
-- 用例计数：`total/passed/failed/cancelled/warnings`；`durationSeconds`、`tokenCount`、`startTime/endTime`；
-- `attempts[]`：每条是一次用例尝试。关键字段：`id`（**= attemptId，本地日志目录名后缀**）、`caseId`、`caseName`、`runnerType`（`local`/`cloud`）、`runnerUuid`、`status`、`errorCode`、`errorMessage`、`failureResponsibility`、`failurePhase`、`failureScope`、`resultSummary`、`midsceneReportUri`——**用例级 pass/fail、失败原因、日志寻址的第一真相源**。（`executionToken` 不返回。）
+- 用例计数：`total/passed/failed/cancelled/warnings`；`traceWarnings`（过程漂移，**与视觉告警独立**）、`durationSeconds`、`tokenCount`、`startTime/endTime`；`warnings`/`traceWarnings` 都不等于用例失败。
+- `attempts[]`：每条是一次用例尝试。关键字段：`id`（**= attemptId，本地日志目录名后缀**）、`caseId`、`caseName`、`runnerType`（`local`/`cloud`）、`runnerUuid`、`status`、`errorCode`、`errorMessage`、`failureResponsibility`、`failurePhase`、`failureScope`、`resultSummary`、`midsceneReportUri`——**用例级 pass/fail、失败原因、日志寻址的第一真相源**。`errorCode=runner_initialization_failed` 表示执行端准备阶段失败（用例未开始，`failureResponsibility=runner` / `failurePhase=setup` / `failureScope=system`），不是用例问题。（`executionToken` 不返回。）
+- `attempts[].resultSummary.trace`：服务端裁定后的回放结论 `baselineId`、`hitCount`、`missCount`、`stepCount`、`drift`、`baselineInvalid`、`autoMaskCount`、`autoMaskActionCount`、`candidateId`。执行端只上报逐步证据，自带结论字段不被采信；归因以这里为准，不要本地按截图自己算命中。
 - 轮询设总超时（建议 30 分钟），超时标 `needs_human`；实时进度可选订阅 `GET /test-runs/<id>/events`（SSE，`run-update` 事件带 run 摘要 + `logs[]`）。
 
 ### 4) 读日志与报告（失败归因必做，本地优先）
@@ -82,6 +83,11 @@ N = 用户显式数量 ? min(100, 用户数量)
 ```
 
 余额 <500 → 10 条；每多 500 多 10 条；单次硬顶 100；单执行任务 ≤ 50 条（超了拆多个 batch-run 串行）。查询失败（`code≠200` / balance 非数字）→ 兜底 10 条、记入 summary、不阻塞。`balance<1` 提示积分不足但照常生成用例。
+
+### 8) 基线回放与告警（视觉 vs 过程）
+- 平台按「用例 + 分支 + 环境」维护两类基线：终态视觉基线、过程轨迹基线。用例在该作用域**首次成功且库中还没有可比基线**时，服务端自动用这次结果建基；之后重跑命中步骤直接回放、不调模型，全部步骤命中时跳过完成判定与目标校验，`tokenCount` 可以接近 0（终态视觉仍可能调用模型，别承诺必然为 0）。用例 prompt / 变量改动导致不变量变化，回放回退 AI 是正常的。
+- `GET /test-runs/get` run 级：`warnings`＝终态视觉差异数，`traceWarnings`＝过程漂移数，独立计数、**都不等于用例失败**；attempt 的 `resultSummary.trace` 结论见第 3 节。归因顺序：先按失败码判执行端 / 平台问题，再看两类告警与逐步证据决定改用例还是换基线；告警本身不是失败。
+- 把任意一次成功执行设为基线：`POST /test-runs/set-baseline`，body `{runId, testCaseId, projectId}` → `data:{baselineId, traceBaselineId, warning?}`。**会替换该作用域既有基线，先问用户确认，不要自动调用**。限制：run 属于该项目、用例与该 run 同分支、对应用例 attempt 必须 `status=passed`、不是 debug、有终态截图；作用域严格取该 run 自身的分支 / 环境（不是默认分支、不是空环境）。旧执行没有轨迹清单时只建视觉基线，`traceBaselineId=null` 并返回 `warning`，过程回放仍用原基线，不伪造证据。
 
 ## 接入准备（先按名复用，找不到再新建）
 
