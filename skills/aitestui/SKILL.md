@@ -13,7 +13,7 @@ examples_en:
 - "My platform token h5qa_xxx, read docs in current directory, initialize 10 core test cases, env testrun222, site https://example.com"
 - "Onboard an intranet system: read the manual, generate baseline cases and run them, site http://10.0.0.10:8080"
 - "Onboard a Windows desktop app: read the manual, initialize 10 core cases, app name XX"
-version: 1.4.0
+version: 1.5.0
 author: aitestui
 ---
 
@@ -277,7 +277,7 @@ Content-Type: application/json
 
 按数量决策 + 调用参数决定的范围执行：默认 **冒烟 → 核心 → 全量** 串行门禁；用户指定则**只跑指定范围**（「10 条核心」只跑这 10 条）。**单批执行任务 ≤ 50 条**：某层用例数 > 50 时，拆成多个子任务（每批 ≤ 50）串行触发 `batch-run`，一批全过再下一批——长任务失败归因慢、收益低。每批子流程：
 
-1. **触发执行**：`POST /test-runs/batch-run`，body `{"projectId","branchId","caseIds":[...],"environmentId":?,"name":"<批次名>"}` → `{id}`（runId）。单条调试用 `POST /test-runs/run`（`testCaseId`）。**不传 `runnerPreference`**，让项目偏好生效（强传冲突偏好会被 422 拒绝）。local 模式须有在线且**目标端能力匹配**的 runner，否则队列超时。桌面项目若一批长时间 `queued`，先看 `attempts[].errorMessage` 是否有「等待目标端匹配 / 缺 windows 能力执行端」——是则本地 runner 没带对 `--target-type`，引导用户重装，别改用例。
+1. **触发执行**：`POST /test-runs/batch-run`，body `{"projectId","branchId","caseIds":[...],"environmentId":?,"name":"<批次名>"}` → `{id}`（runId）。只补跑/验证单条时用 `POST /test-runs/run`（`testCaseId`）——平台已无「调试运行」链路，这条端点是普通单次执行，不要再按"调试"理解。**不传 `runnerPreference`**，让项目偏好生效（强传冲突偏好会被 422 拒绝）。local 模式须有在线且**目标端能力匹配**的 runner，否则队列超时。桌面项目若一批长时间 `queued`，先看 `attempts[].errorMessage` 是否有「等待目标端匹配 / 缺 windows 能力执行端」——是则本地 runner 没带对 `--target-type`，引导用户重装，别改用例。
 2. **轮询终态**：`GET /test-runs/get?id=<runId>` 看 `data.status`（终态 `passed|failed|cancelled`）。退避轮询 + 总超时（30 分钟），超时标 `needs_human`。`data.attempts[]` 每条有 `id`（= attemptId）、`caseId`、`runnerType`、`runnerUuid`、`status`、`errorCode`、`errorMessage`、`failureResponsibility`、`failurePhase`、`failureScope`、`resultSummary`——**用例级 pass/fail、失败原因、日志寻址的第一真相源**。run 级还有 `warnings`（终态视觉差异）、`traceWarnings`（过程漂移）、`tokenCount`（模型消耗）：前两者是独立告警列，**都不等于用例失败**。`attempts[].resultSummary.trace` 带 `baselineId/hitCount/missCount/stepCount/drift`，由服务端裁定（执行端只上报证据），别自己按截图数命中。
 3. **读日志与报告**（失败归因必做，细节见 api-contract）：
    - **local（默认）**：从 `attempts[]` 按 `caseId` 取 attemptId，核对 `runnerType/runnerUuid`；直读 `<LOCAL_RUNNER_ROOT>/.h5qa-runs/<runId>-<attemptId>/` 下的 `log/*.log`（优先 `ai-call.log`、`planning.log`）和 `report/` 最新 `*.html`。重跑产生新 runId，绝不复用。日志 3 天保留、未脱敏，外发前脱敏。
@@ -285,13 +285,24 @@ Content-Type: application/json
    - 归档到 `output/<run>/runs/<runId>-<attemptId>/`。
 4. **失败 → 归因**（默认系统正常，文档可能落后，四类）：
    - (a) **用例问题**：元素描述不视觉化、断言平台判不了、`missing_variable`（附件变量名除外）、`entry_url_unresolvable`、步骤错、登录态失效（`errorCode` 指向变量/登录） → 结合 `errorMessage` 和真实日志改 `promptContent` 或补配变量；
-   - (b) **文档落后**：日志显示系统实际行为与文档不符（真实文案/入口不同） → 按真实行为改用例，差异记入 `changes.md`「文档差异」节。
+   - (b) **文档落后 / 系统改版**：日志显示系统实际行为与文档不符（真实文案/入口/菜单结构不同） → 按真实行为改用例，差异记入 `changes.md`「文档差异」节。**被测系统本身也在迭代时会周期性产生这类过期用例**：入口/页面被拆分或改名、旧按钮文案消失、筛选维度被移除。遇到「元素找不到 / 断言的文案不再出现」，先看终态截图与 dump 确认页面真实结构，再改用例；不要因为旧用例曾经通过就认为系统坏了。下面「系统与文档同步」列了 aitestui 平台自身近期几处改版，仅当被测对象就是 aitestui（或与其同构的系统）时直接对照，其余系统以实测为准。
    - (c) **附件配置问题**：`variable_file_missing`，或 `missing_variable` 指向附件变量名 → **不是用例文本问题**，提示用户到平台补传/替换附件变量（见「附件变量类功能」门禁），**不要改用例瞎重试**。
    - (d) **执行端 / 平台问题**：`errorCode` 为 `runner_initialization_failed`（执行机领到任务后准备本地目录 / 日志锚点失败，**用例尚未开始**，`failureResponsibility=runner`、`failurePhase=setup`、`failureScope=system`）、`runner_crashed`、`browser_unavailable`、`model_service_unavailable`、`user_credits_insufficient` 等 → **不是用例问题，绝不改用例**：初始化失败提示重启测试机后重跑（云执行反馈平台），积分不足提示充值，其余按 `errorMessage` 判断是执行机还是平台侧。attempt 长时间停在 `running` 且不出终态也属执行端异常，标 `needs_human`，**不触发下面的改用例熔断**。
    **绝不因失败就判「系统有 bug」而挂起**（除非用户另行说明）；但执行端 / 平台失败要如实指出，别硬塞成用例问题。日志读不到且 `errorMessage` 也空 → 不得猜着改，标 `needs_human`。
 5. **改完重跑**：改后重新 `POST /test-cases/import`（按 code 覆盖），再 `POST /test-runs/batch-run` 只跑这些 caseIds。循环到通过。
 6. **基线回放与告警口径**（重跑时必读）：平台按「用例 + 分支 + 环境」保留终态视觉基线与过程轨迹基线。用例在该作用域首次成功且尚无基线时会自动建基；之后同一用例重跑，命中步骤直接回放、不调模型，全部步骤命中还会跳过完成判定与目标校验（`tokenCount` 可低至 0）——**重跑不一定要改用例**。改过 `promptContent` / 变量后用例不变量变化、回放回退 AI，属正常。`warnings` 只计终态视觉差异、`traceWarnings` 只计过程漂移，**都不判用例失败**：先看 `resultSummary.trace` 的 `hitCount/missCount/drift` 和日志里的漂移证据，再决定改用例还是换基线。报告页任意成功 attempt 都有「设为基线」入口；平台端点 `POST /test-runs/set-baseline`（见 api-contract）**会覆盖该作用域既有基线，操作前先问用户确认，不要自动设基**。旧执行没有轨迹清单时只能设视觉基线并返回提示，属正常。
 7. **熔断**：同一 code 连续 3 次修正仍不过 → 标 `needs_human`、写清卡点（runId + errorMessage + 日志路径/URL），跳过继续其他用例；批次有 `needs_human` 就不算全过，暂停报告用户。
+
+**系统与文档同步（用例过期的常见线索，仅归因时对照）**：被测系统升级后，按旧手册写的用例会成批出现「元素找不到 / 文案对不上 / 断言落空」。这类失败是**用例过期**而非系统 bug，按真实页面改 `promptContent` 即可。已知 aitestui 平台自身的几处改版（被测对象就是它或同构系统时可直接对照，其余系统以平台执行证据为准）：
+
+| 变化 | 旧用例里的过时写法 | 现在的真实情况 |
+|---|---|---|
+| 测试任务与执行记录分离 | 把「任务」与「执行历史」当同一个页面，断言里混用两者 | 侧栏是两个独立入口：测试任务定义页与执行记录页；单条执行的报告深链仍为 `/projects/<id>/history/<runId>` |
+| 导航可多次进行 | 断言「只能打开一次网址」「入口仅在第一步」 | 用例可在任意步骤再次打开网址导航；入口步骤写法不变，仍按项目类型写 `/path` 或应用名 |
+| CI/CD 与通知拆成独立配置页 | 断言「单个巡检页里有 CI/CD、通知、排程三个标签」 | CI/CD 与通知各自是独立配置子页，排程字段也随页面调整 |
+| 运行来源筛选与调试链路移除 | 断言「按来源筛选执行记录」「点调试逐步执行」 | 执行记录不再有运行来源筛选；单条执行走普通执行端点，没有逐步调试链路 |
+
+> 这张表只是**省一次试错的线索**，不能替代证据。是否真的过期，仍以本次执行的终态截图、dump 与日志为准；拿不准就按文档落后处理并记入 `changes.md`，不要猜着改、更不要据此判系统 bug。
 
 ### 阶段 6 — 变更清单收口
 `changes.md` 分两节：① **文档差异**（文档说 X、系统实际 Y、用例已按 Y 写）；② **接口需求**（测试所需但平台当前缺失的能力）。**本 skill 一律不改平台代码**，改造点最后统一开发。
