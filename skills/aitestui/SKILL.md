@@ -13,7 +13,7 @@ examples_en:
 - "My platform token h5qa_xxx, read docs in current directory, initialize 10 core test cases, env testrun222, site https://example.com"
 - "Onboard an intranet system: read the manual, generate baseline cases and run them, site http://10.0.0.10:8080"
 - "Onboard a Windows desktop app: read the manual, initialize 10 core cases, app name XX"
-version: 1.5.0
+version: 1.6.0
 author: aitestui
 ---
 
@@ -85,7 +85,7 @@ Content-Type: application/json
 - 平台 PAT = h5qa_xxx（Bearer）；文档 = 当前目录；环境 = testrun222（按名复用）；
 - 数量 = 10；层级 = 核心（**只生成核心层 10 条，跳过冒烟/负向门禁**）；
 - 被测系统账号 mahy / 密码 1234 → 写入该环境的 `USERNAME`/`PASSWORD` secret 变量；
-- URL → 写入 `URL` 变量（平台归一为 `https://bims-testrun2-2-2.ccic.com`）。
+- URL → 写入 `URL` 变量（平台归一为 `https://bims-testrun2-2-2.ccic.com/`，域名及必要子路径均以 `/` 结尾；hash 路由路径写进用例入口）。
 
 **缺省规则**：
 
@@ -260,6 +260,7 @@ Content-Type: application/json
   - **web 项目**：入口写路径、不写域名（域名及可选子路径在 `URL` 变量里；以 `/` 开头从站点根算起并忽略该子路径，否则拼到该子路径下）；
   - **桌面应用项目（windows/computer/android）**：没有 URL，入口写**被测应用的可启动标识**——应用名或可执行文件路径（如 `打开「XX 客户端」` 或 `打开 C:\Program Files\XX\XX.exe`），由 runner 的桌面会话负责启动；不写 `http(s)://`、不写 `/path`。应用标识从手册或用户给的「应用名」参数取。
 - **登录处理**：阶段 2 已配好登录态变量时，按手册规则"配了 COOKIE 免登录就不写登录步骤"；只有账号密码时，需要登录的用例写 `输入 ${USERNAME}` / `输入 ${PASSWORD}` 占位步骤；
+- **验证码**：用例里不写死随机验证码的值——每轮都不同。系统真正校验验证码时，平台每轮自动识别并输入，该步不走轨迹回放、也不算过程漂移或视觉告警；只有用例写明固定值或通过变量传入（如 `${CAPTCHA}`）时照常回放。验证码图片每轮刷新造成的画面变化不算差异，但图片变成空白/破图或控件消失仍会告警。
 - **负向用例断言写「系统正确拒绝/提示」**。
 - **涉及上传/导入文件的功能**：先过上面的「附件变量类功能」门禁——未确认的文件↔功能关系一律不生成，确认过的用 `${VAR}` 占位写 `上传 ${VAR}`。
 
@@ -290,7 +291,7 @@ Content-Type: application/json
    - (d) **执行端 / 平台问题**：`errorCode` 为 `runner_initialization_failed`（执行机领到任务后准备本地目录 / 日志锚点失败，**用例尚未开始**，`failureResponsibility=runner`、`failurePhase=setup`、`failureScope=system`）、`runner_crashed`、`browser_unavailable`、`model_service_unavailable`、`user_credits_insufficient` 等 → **不是用例问题，绝不改用例**：初始化失败提示重启测试机后重跑（云执行反馈平台），积分不足提示充值，其余按 `errorMessage` 判断是执行机还是平台侧。attempt 长时间停在 `running` 且不出终态也属执行端异常，标 `needs_human`，**不触发下面的改用例熔断**。
    **绝不因失败就判「系统有 bug」而挂起**（除非用户另行说明）；但执行端 / 平台失败要如实指出，别硬塞成用例问题。日志读不到且 `errorMessage` 也空 → 不得猜着改，标 `needs_human`。
 5. **改完重跑**：改后重新 `POST /test-cases/import`（按 code 覆盖），再 `POST /test-runs/batch-run` 只跑这些 caseIds。循环到通过。
-6. **基线回放与告警口径**（重跑时必读）：平台按「用例 + 分支 + 环境」保留终态视觉基线与过程轨迹基线。用例在该作用域首次成功且尚无基线时会自动建基；之后同一用例重跑，命中步骤直接回放、不调模型，全部步骤命中还会跳过完成判定与目标校验（`tokenCount` 可低至 0）——**重跑不一定要改用例**。改过 `promptContent` / 变量后用例不变量变化、回放回退 AI，属正常。`warnings` 只计终态视觉差异、`traceWarnings` 只计过程漂移，**都不判用例失败**：先看 `resultSummary.trace` 的 `hitCount/missCount/drift` 和日志里的漂移证据，再决定改用例还是换基线。报告页任意成功 attempt 都有「设为基线」入口；平台端点 `POST /test-runs/set-baseline`（见 api-contract）**会覆盖该作用域既有基线，操作前先问用户确认，不要自动设基**。旧执行没有轨迹清单时只能设视觉基线并返回提示，属正常。
+6. **基线回放与告警口径**（重跑时必读）：平台按「用例 + 分支 + 环境」保留终态视觉基线与过程轨迹基线。用例在该作用域首次成功且尚无基线时会自动建基；之后同一用例重跑，命中步骤直接回放、不调模型，全部步骤命中还会跳过完成判定与目标校验（`tokenCount` 可低至 0）——**重跑不一定要改用例**。改过 `promptContent` / 变量后用例不变量变化、回放回退 AI，属正常。`warnings` 只计终态视觉差异、`traceWarnings` 只计过程漂移，**都不判用例失败**：先看 `resultSummary.trace` 的 `hitCount/missCount/drift` 和日志里的漂移证据，再决定改用例还是换基线。报告页任意成功 attempt 都有「设为基线」入口；平台端点 `POST /test-runs/set-baseline`（见 api-contract）**会覆盖该作用域既有基线，操作前先问用户确认，不要自动设基**。旧执行没有轨迹清单时只能设视觉基线并返回提示，属正常。验证码被真正校验时，输入步每轮由平台识别、不回放旧值；连续两轮只有验证码内容变化不应产生告警，若告警先查图片是否加载失败、控件是否变化，不要急着改用例。页面框架每次加载自动生成的递增 id 不计为差异。
 7. **熔断**：同一 code 连续 3 次修正仍不过 → 标 `needs_human`、写清卡点（runId + errorMessage + 日志路径/URL），跳过继续其他用例；批次有 `needs_human` 就不算全过，暂停报告用户。
 
 **系统与文档同步（用例过期的常见线索，仅归因时对照）**：被测系统升级后，按旧手册写的用例会成批出现「元素找不到 / 文案对不上 / 断言落空」。这类失败是**用例过期**而非系统 bug，按真实页面改 `promptContent` 即可。已知 aitestui 平台自身的几处改版（被测对象就是它或同构系统时可直接对照，其余系统以平台执行证据为准）：
