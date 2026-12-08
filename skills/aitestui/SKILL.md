@@ -13,7 +13,7 @@ examples_en:
 - "My platform token h5qa_xxx, read docs in current directory, initialize 10 core test cases, env testrun222, site https://example.com"
 - "Onboard an intranet system: read the manual, generate baseline cases and run them, site http://10.0.0.10:8080"
 - "Onboard a Windows desktop app: read the manual, initialize 10 core cases, app name XX"
-version: 1.6.0
+version: 1.6.1
 author: aitestui
 ---
 
@@ -255,7 +255,7 @@ Content-Type: application/json
 
 - `format='prompt'`，自然语言全文放 `promptContent`，严格套用 `references/case-rules.md` 的 10 条硬约束；
 - `code` 由标题生成稳定大写编码（`^[A-Z][A-Z0-9_]{1,127}$`）；
-- `tags` 是**字符串数组**，如 `["冒烟","核心"]`，打 `冒烟`/`核心`/`负向` 分层标签（三批是同一池的筛选视图：冒烟 ⊂ 核心 ⊂ 全量）。**不要写成 `"冒烟,核心"` 逗号字符串**——那是 XLSX 模板单元格的格式，平台前端会自动切分，而本 skill 直接 POST 的 JSON 不会，传字符串会被导入接口拒绝；
+- `tags` 是**字符串数组**，如 `["核心","用户管理"]`：至少带一个 `冒烟`/`核心`/`负向` 分层标签（三批是同一池的筛选视图：冒烟 ⊂ 核心 ⊂ 全量），再按需带业务标签。**业务标签不知道填什么时，优先填被测系统里真实存在的菜单名称**（如「用户管理」「订单列表」），取自手册或执行证据，不自造分类名；分层标签照常保留，两者不冲突。**不要写成 `"冒烟,核心"` 逗号字符串**——那是 XLSX 模板单元格的格式，平台前端会自动切分，而本 skill 直接 POST 的 JSON 不会，传字符串会被导入接口拒绝；
 - **入口写法按项目类型分**：
   - **web 项目**：入口写路径、不写域名（域名及可选子路径在 `URL` 变量里；以 `/` 开头从站点根算起并忽略该子路径，否则拼到该子路径下）；
   - **桌面应用项目（windows/computer/android）**：没有 URL，入口写**被测应用的可启动标识**——应用名或可执行文件路径（如 `打开「XX 客户端」` 或 `打开 C:\Program Files\XX\XX.exe`），由 runner 的桌面会话负责启动；不写 `http(s)://`、不写 `/path`。应用标识从手册或用户给的「应用名」参数取。

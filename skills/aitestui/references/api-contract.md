@@ -208,7 +208,7 @@ curl -sS --max-time 10 \
 | `code` | string | `^[A-Z][A-Z0-9_]{1,127}$`；不合规进 `failed[]` |
 | `name` | string | ≤ 512 字符；留空表示不改动该列 |
 | `format` | string | `prompt` / `yaml` / `code`，本 skill 恒用 `prompt` |
-| `tags` | **string[]** | **必须是数组**，如 `["冒烟","核心"]`；单个 ≤ 64 字符、≤ 20 个。传 `"冒烟,核心"` 这种逗号字符串会被 `isArray` 判失败 |
+| `tags` | **string[]** | **必须是数组**，如 `["核心","用户管理"]`；单个 ≤ 64 字符、≤ 20 个。后端不限制标签取值，分层标签（冒烟/核心/负向）与业务标签（菜单名称等）可混用；传 `"冒烟,核心"` 这种逗号字符串会被 `isArray` 判失败 |
 | `selfHealEnabled` | number | `0` 或 `1`，不是字符串 `"1"`、不是布尔 |
 | `promptContent` / `scriptContent` | string | 各 ≤ 256 KiB；自然语言全文放 `promptContent` |
 

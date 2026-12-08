@@ -21,7 +21,7 @@ if (!Array.isArray(cases)) {
 }
 
 const CODE = /^[A-Z][A-Z0-9_]{1,127}$/
-const TAGS = new Set(['冒烟', '核心', '负向'])
+const LEVEL_TAGS = new Set(['冒烟', '核心', '负向'])
 const problems = []
 
 for (const [i, c] of cases.entries()) {
@@ -39,16 +39,18 @@ for (const [i, c] of cases.entries()) {
   if (/https?:\/\//.test(text)) problems.push(`${at}: 含域名 http(s)://`)
   // tags 必须是字符串数组：/test-cases/import 的 items[].tags 有 isArray 校验，
   // 传 "冒烟,核心" 这种逗号字符串会被 422 拒掉（XLSX 模板单元格才由前端切分）。
+  // 后端不限制标签取值：分层标签（冒烟/核心/负向）决定三批门禁，业务标签（菜单名称等）按需添加。
   // 这里直接判类型、不做隐式转换，避免"校验通过但导入失败"。
   if (!Array.isArray(c.tags)) {
-    problems.push(`${at}: tags 必须是字符串数组（如 ["冒烟","核心"]），当前是 ${JSON.stringify(c.tags)}`)
+    problems.push(`${at}: tags 必须是字符串数组（如 ["核心","用户管理"]），当前是 ${JSON.stringify(c.tags)}`)
   }
   else {
-    if (!c.tags.length) problems.push(`${at}: 无分层标签`)
+    if (!c.tags.length) problems.push(`${at}: 无标签（至少一个分层标签）`)
     if (c.tags.length > 20) problems.push(`${at}: 标签超过 20 个`)
+    if (!c.tags.some(t => LEVEL_TAGS.has(t)))
+      problems.push(`${at}: 缺少分层标签（冒烟/核心/负向 至少一个，业务标签不能替代）`)
     for (const t of c.tags) {
       if (typeof t !== 'string' || !t.trim()) { problems.push(`${at}: 标签必须是非空字符串，实际 ${JSON.stringify(t)}`); continue }
-      if (!TAGS.has(t)) problems.push(`${at}: 未知标签 ${JSON.stringify(t)}`)
       if ([...t].length > 64) problems.push(`${at}: 单个标签超 64 字 ${JSON.stringify(t)}`)
     }
   }
