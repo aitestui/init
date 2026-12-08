@@ -106,11 +106,11 @@ N = 用户显式数量 ? min(100, 用户数量)
 | 查变量 | `GET /project-env-vars/resolve?...` | 解析项目级→环境级，`secret` 类型**不回读值**（只回 null），别指望从这里拿凭据 |
 | 取分支 | `GET /project-branches/default?projectId=<>` | 项目无分支时自动补「主分支」，返回 `branchId` |
 
-**保密变量（USERNAME/PASSWORD/COOKIE）写入方法**（已核实源码 `project-env-vars.service.ts`，勿再当成"API 不支持"）：
+**保密变量（USERNAME/PASSWORD/COOKIE/LOCAL_STORAGE/SESSION_STORAGE）写入方法**（已核实源码 `project-env-vars.service.ts`，勿再当成"API 不支持"）：
 
-1. 新建项目/环境时平台会预填这四行约定变量（`URL/USERNAME/PASSWORD/COOKIE`）的**空行**。先用 `GET /project-env-vars/index?projectId=&envId=&name=USERNAME` 找到该行的 `id`（name 是模糊匹配，取精确等于的那条）。
+1. 新建项目/环境时平台会预填这六行约定变量（`URL/USERNAME/PASSWORD/COOKIE/LOCAL_STORAGE/SESSION_STORAGE`）的**空行**。先用 `GET /project-env-vars/index?projectId=&envId=&name=USERNAME` 找到该行的 `id`（name 是模糊匹配，取精确等于的那条）。
 2. 用 `PUT /project-env-vars/edit`，body：`{"id":<行id>,"projectId":<项目id>,"type":"secret","value":"<明文值>"}`。service 会把 value 加密落库；repeat edit 传新 value 即覆盖。
-3. 三个变量分别写：`USERNAME`=账号、`PASSWORD`=密码、`COOKIE`=站点登录态（用户给令牌时）。**secret 值绝不放进 batch**（DTO 无 type 字段，会被判脏行整批拒绝）。
+3. 凭据类三个变量分别写：`USERNAME`=账号、`PASSWORD`=密码、`COOKIE`=站点登录态（用户给令牌时）；两个 storage 变量各写一份整站快照 JSON，如 `{"token":"abc","theme":"dark"}`，键和值都必须是字符串（`{}` 表示执行前清空）。**secret 值绝不放进 batch**（DTO 无 type 字段，会被判脏行整批拒绝）。
 4. 值与令牌只在请求体里出现，不写日志、不写产物、不回显。
 
 **绝不需要**：开浏览器登录平台、识别验证码、在平台前端代填。这些都基于过时的"保密变量 API 写不了"的错误结论——那是错的。复用已有项目/环境时**不清空已有配置**，变量写入只覆盖本次用户明确给的那几行；导入用例是覆盖语义（见下）。
@@ -128,7 +128,7 @@ N = 用户显式数量 ? min(100, 用户数量)
 
 **限制（写侧强校验，别猜）**：
 - 白名单：图片 `png/jpg/jpeg/webp/gif` + 文档 `xlsx/xls/docx/doc/pdf/csv/txt/json`；**MIME 与扩展名必须互相匹配**（防伪装）；单文件 **≤ 2MB**；原文件名 ≤ 200 字符。
-- 变量名**不能**是浏览器态名（`COOKIE` / `localStorage.*` / `sessionStorage.*`）；附件变量**不做保密**、不能改成 secret，也不能与文本变量互转（要换只能删了重建）。
+- 变量名**不能**是浏览器态名（`COOKIE` / `LOCAL_STORAGE` / `SESSION_STORAGE`）；附件变量**不做保密**、不能改成 secret，也不能与文本变量互转（要换只能删了重建）。
 - **批量接口不可用**：`POST /project-env-vars/batch` 遇到附件行判脏、整批 400 一行不落。附件只能走上面的单条 multipart 端点。
 - 附件 URL 是**公共可下载的明文 URL**，会出现在快照/日志里——**不要放真正的机密文件**。
 - 覆盖链：环境级附件**整体替换**项目级同名附件；**运行覆盖不支持附件**（命中即忽略并告警）。

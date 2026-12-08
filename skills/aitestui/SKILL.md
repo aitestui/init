@@ -214,7 +214,7 @@ Content-Type: application/json
 2. **环境**：给环境名（testrun222）→ `GET /project-envs/index?projectId=` 按 name/key 匹配复用；没有 → `POST /project-envs/add`。
 3. **变量**：
    - `URL`：仅 **web 项目**写——新建环境预填的空行用 `POST /project-env-vars/batch` 写入（batch 只碰非保密变量）。**桌面应用项目没有站点，不写 `URL` 变量**，被测应用名/路径写在用例入口步骤里。
-   - `USERNAME` / `PASSWORD` / `COOKIE` 是环境级 **secret 变量**：先 `GET /project-env-vars/index?projectId=&envId=&name=USERNAME` 拿到预填空行的 `id`，再用 `PUT /project-env-vars/edit`（带 `id`、`projectId`、`type:'secret'`、`value`）逐条写入。**secret 值禁止放进 batch**（会被整批 400 拒绝）。
+   - `USERNAME` / `PASSWORD` / `COOKIE` / `LOCAL_STORAGE` / `SESSION_STORAGE` 是环境级 **secret 变量**：先 `GET /project-env-vars/index?projectId=&envId=&name=USERNAME` 拿到预填空行的 `id`，再用 `PUT /project-env-vars/edit`（带 `id`、`projectId`、`type:'secret'`、`value`）逐条写入。两个 storage 变量装整份 JSON 快照（如 `{"token":"abc"}`），只在用户提供了 storage 内容时写。**secret 值禁止放进 batch**（会被整批 400 拒绝）。
 4. **分支**：`GET /project-branches/default?projectId=` 取 `branchId`。
 
 **复用已有项目/环境时不清空已有配置**；变量写入是覆盖式更新，只动本次用户明确给的那几行。设完即可，不用去浏览器核对。
