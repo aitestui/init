@@ -3,12 +3,14 @@
 基址：生产 `https://aitestui.com/api/v1`（**含 `/v1`，写死**）；仅用户明确要求本地开发平台时才用 `http://127.0.0.1:7001/api/v1`。**不从 runner/.env 推断**——其 `API_BASE_URL` 指向本地 7001、其 TOKEN 打生产返回 `code:1101`，两者都不可复用。以下端点均为**现行**：
 导入导出端点现行有效；以本文件为准。
 
-**鉴权（用用户给的平台身份令牌 PAT，Bearer 直调）**：用户在调用里给的 `h5qa_...` 令牌是 aitestui 个人访问令牌，所有 API 用脚本发请求带 Bearer 头即可，**不需要浏览器登录、不需要同源 fetch**：
+**鉴权（用用户给的平台身份令牌 PAT，Bearer 直调）**：用户在调用里给的 `atu_<key>:<projectId>` 令牌是 aitestui 个人访问令牌（尾部是签发项目 id 的标签；老格式 `h5qa_...` 已停用，遇到就请用户重新生成），所有 API 用脚本发请求带 Bearer 头即可，**不需要浏览器登录、不需要同源 fetch**：
 ```
 Authorization: Bearer <用户给的身份令牌>
 Content-Type: application/json
 ```
 平台 guard（`access-token-auth.guard.ts`）对 Bearer 通道放行 PAT——`machine` 类型令牌**只在 Cookie 通道被禁**，Bearer 完全可用。令牌只放请求头，不写文件、不回显、日志脱敏。**绝不用 runner/.env 的机器 token**（打生产返回 `code:1101`）。
+
+**尾部 `:项目id` 只是防拿错令牌的标签，不是权限边界**：服务端不按它鉴权（PAT = 用户替身、完整所有者权限）。skill 在阶段 2 建/复用项目拿到真实 `projectId` 后比对一次：与令牌冒号后的 id 不符就停下提醒用户确认，而不是自行换项目或猜名字。
 
 **统一响应包装**：所有端点返回 `{"code":200,"data":<实体>,"message":"success","deployVersion":"..."}`，成功码 `code=200`；真正的业务数据在 `data` 里。`code≠200` 为失败，读 `message`。分页 data 是 `{rows,total,...}`。
 
@@ -154,13 +156,13 @@ curl -sS -o /dev/null -w '%{http_code}' --max-time 8 '<TARGET_HOST>'
 
 # 2) 云端视角：借平台 nginx /proxy 让平台机器访问同一地址
 curl -sS --max-time 10 \
-  -H 'Cookie: h5qa_sid=<用户 PAT 明文>' \
+  -H 'Cookie: h5qa_sid=<用户 PAT 明文，形如 atu_xxx:123>' \
   'https://aitestui.com/proxy?url=<TARGET_HOST 的 URL 编码>'
 ```
 
 **`/proxy` 端点（nginx 层，不在 API 源码里，按线上行为为准）**：
 - 路径：`GET https://aitestui.com/proxy?url=<urlencoded-target>`（**不在 `/api/v1` 下**，是站点根路径的 nginx location）。
-- 必带 query `url`（否则 400 `Missing query param url`）、必带 cookie `h5qa_sid`（否则 403 `Missing cookie h5qa_sid`）。cookie 值就是 PAT 原文——源码 `auth-cookie.util.ts` 注明「`h5qa_sid`：值即令牌明文」。
+- 必带 query `url`（否则 400 `Missing query param url`）、必带 cookie `h5qa_sid`（否则 403 `Missing cookie h5qa_sid`）。cookie 名不变，值就是 PAT 原文（形如 `atu_xxx:123`）——源码 `auth-cookie.util.ts` 注明「`h5qa_sid`：值即令牌明文」。
 - `url` 必须完整 URL 编码（`https%3A%2F%2F...`）；参考线上样例：`https://aitestui.com/proxy?url=https%3A%2F%2Faitestui.com%2Fprojects%2F9%2Fhistory%2F132%3Faaa%3Dbbb`。
 - nginx 行为：`proxy_pass $arg_url`；**清空上游 Cookie**（`proxy_set_header Cookie ""`）、固定 UA `Nginx-Checker/1.0`、连接/发送/读取均 5s 超时、不回写上游 Set-Cookie。即纯探活，不会登录被测系统。
 - 响应解读：拿到目标站点返回的任意 HTTP 码（含 401/403/500）＝云端**可达**；403/502/504（来自 nginx 且 body 是 Missing cookie/Bad Gateway/Gateway Timeout）、连接失败、超时无响应＝云端**不可达**。区分 nginx 的 403（body `Missing cookie h5qa_sid`）与目标站点自己的 403（业务页面）。

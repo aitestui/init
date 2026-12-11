@@ -6,14 +6,14 @@ description: 为「接入 aitestui 的新系统」从系统手册等文档自动
 description_zh: 给一份系统手册，自动识别项目类型（网页/Windows 桌面等）、建项目配变量、生成基线测试用例、导入 aitestui、平台执行并按真实日志改用例到全过，最后交付执行总结与截图，大幅降低新系统接入的用例初始化工作量。
 description_en: From a system manual, detect project type (web / Windows desktop), set up project and variables, generate baseline test cases, import to aitestui, run them on the platform and fix cases against real logs until passing, then deliver a summary with screenshots.
 examples_zh:
-- "用户身份 h5qa_xxx 读取当前目录文档，初始化 10 条核心测试用例，环境 testrun222，站点 https://example.com，账号 mahy 密码 1234"
+- "用户身份 atu_xxx:123 读取当前目录文档，初始化 10 条核心测试用例，环境 testrun222，站点 https://example.com，账号 mahy 密码 1234"
 - "接入内网系统，读取手册生成基线用例并跑通，站点 http://10.0.0.10:8080"
 - "接入 Windows 桌面应用，读取手册初始化 10 条核心用例，应用名「XX 客户端」"
 examples_en:
-- "My platform token h5qa_xxx, read docs in current directory, initialize 10 core test cases, env testrun222, site https://example.com"
+- "My platform token atu_xxx:123, read docs in current directory, initialize 10 core test cases, env testrun222, site https://example.com"
 - "Onboard an intranet system: read the manual, generate baseline cases and run them, site http://10.0.0.10:8080"
 - "Onboard a Windows desktop app: read the manual, initialize 10 core cases, app name XX"
-version: 1.6.1
+version: 1.7.0
 author: aitestui
 ---
 
@@ -41,7 +41,7 @@ author: aitestui
 
 ## 鉴权：用户给的平台身份令牌（PAT）
 
-用户在调用里给的身份令牌（形如 `h5qa_...`）是 aitestui 的个人访问令牌，**直接用它调所有平台 API**：
+用户在调用里给的身份令牌（形如 `atu_<key>:<projectId>`）是 aitestui 的个人访问令牌，**直接用它调所有平台 API**：
 
 ```
 Authorization: Bearer <用户给的身份令牌>
@@ -54,6 +54,11 @@ Content-Type: application/json
 - 从这里开始所有 API 都用脚本发请求带这个头（不是浏览器同源 fetch）；
 - 令牌只放在脚本请求头里，**不写进任何文件、不回显、日志脱敏**。
 
+**令牌尾部的 `:项目id` 是「这枚令牌是为哪个项目签发的」标签，不是权限边界**：服务端不会因项目不符而拒绝 API 调用（PAT 是用户替身、拥有用户全部权限）。它的唯一用途是**在阶段 2 建/复用项目拿到 `projectId` 后自查一次**：把令牌冒号后的项目 id 与本次实际使用的项目 id 比对，**不一致就停下用大白话提醒用户「这枚令牌是给另一个项目的，确定要操作当前这个项目吗？」**，由用户决定继续还是换令牌；一致则正常继续。不要在调 API 前拦、也不要拿这个 id 去猜项目名——它只是防拿错令牌的提醒，项目归属始终以阶段 2 查回的真实项目为准。
+
+老令牌形如 `h5qa_...`（无尾部项目 id）已停用，遇到就请用户到平台重新生成一枚 `atu_...:id` 令牌。
+
+
 平台基址固定生产 `https://aitestui.com/api/v1`；仅用户明确说连本地才用 `http://127.0.0.1:7001/api/v1`。**不读 runner/.env 推断平台参数**（那是 runner 自己的机器凭据，打生产返回 `code:1101`）。不做探索式探测、不 curl 本地探活、不翻工作区找令牌。
 
 ## 调用方式：一句话带齐参数
@@ -62,7 +67,7 @@ Content-Type: application/json
 
 | 用户可能这么说 | 解析成 | 用途 |
 |---|---|---|
-| 「用户身份：h5qa_xxx」 | 平台 PAT | Bearer 调所有 API（必需） |
+| 「用户身份：atu_xxx:123」 | 平台 PAT（尾部 `:123` 是签发项目 id） | Bearer 调所有 API（必需） |
 | 「读取当前目录下的文档」「手册在 /path/a.pdf」 | `DOC` | 文档文件或目录（目录下 PDF/DOCX/MD/HTML 全读） |
 | 「https://xxx/#/zh-CN/」 | `TARGET_URL` | 网页项目写入环境 `URL` 变量时去掉 hash 与查询串，保留域名（及必要子路径，须以 `/` 结尾）；hash 路由的 `#/zh-CN/` 写进用例的入口路径。桌面应用项目不用 |
 | 「Windows 桌面应用」「电脑桌面 Windows」「windows 项目」「XX 客户端」 | `TARGET_TYPE=windows` | 建项目传 `targetType:'windows'`；强制本地 runner、接入命令带 `--target-type windows`；被测应用名/路径写进用例入口，不写 URL |
@@ -80,9 +85,9 @@ Content-Type: application/json
 
 **用户原话示例及解析**：
 
-> `/aitestui 用户身份：h5qa_xxx 读取当前目录下的文档 初始化 10 条核心测试用例 环境：testrun222 url: https://bims-testrun2-2-2.ccic.com/ccictyx/#/zh-CN/ 账号 mahy,密码 1234`
+> `/aitestui 用户身份：atu_xxx:123 读取当前目录下的文档 初始化 10 条核心测试用例 环境：testrun222 url: https://bims-testrun2-2-2.ccic.com/ccictyx/#/zh-CN/ 账号 mahy,密码 1234`
 
-- 平台 PAT = h5qa_xxx（Bearer）；文档 = 当前目录；环境 = testrun222（按名复用）；
+- 平台 PAT = atu_xxx:123（Bearer，尾部 `:123` 是签发项目 id，阶段 2 拿到真实 projectId 后比对）；文档 = 当前目录；环境 = testrun222（按名复用）；
 - 数量 = 10；层级 = 核心（**只生成核心层 10 条，跳过冒烟/负向门禁**）；
 - 被测系统账号 mahy / 密码 1234 → 写入该环境的 `USERNAME`/`PASSWORD` secret 变量；
 - URL → 写入 `URL` 变量（平台归一为 `https://bims-testrun2-2-2.ccic.com/`，域名及必要子路径均以 `/` 结尾；hash 路由路径写进用例入口）。
@@ -163,10 +168,10 @@ Content-Type: application/json
 2. **云端视角**——借平台的 `/proxy` 让**平台机器**去访问同一地址：
    ```bash
    curl -sS --max-time 10 \
-     -H 'Cookie: h5qa_sid=<用户给的平台 PAT 明文>' \
+     -H 'Cookie: h5qa_sid=<用户给的平台 PAT 明文，形如 atu_xxx:123>' \
      'https://aitestui.com/proxy?url=<TARGET_URL origin 的 URL 编码>'
    ```
-   `/proxy?url=` 必须带 cookie `h5qa_sid`（值就是 PAT 原文，源码里 `h5qa_sid` 值即令牌明文），否则 nginx 返回 403 `Missing cookie h5qa_sid`；`url` 参数必须做 URL 编码（含 `:`、`/` 全编码）。平台 nginx 会用固定 UA `Nginx-Checker/1.0`、5 秒超时去请求目标；它**清空上游 Cookie**、不回写 Set-Cookie，只用于探活，不会登录被测系统。完整契约见 `references/api-contract.md`。
+   `/proxy?url=` 必须带 cookie `h5qa_sid`（值就是 PAT 原文，形如 `atu_xxx:123`，源码里 `h5qa_sid` 值即令牌明文；cookie 名不变、只换值格式），否则 nginx 返回 403 `Missing cookie h5qa_sid`；`url` 参数必须做 URL 编码（含 `:`、`/` 全编码）。平台 nginx 会用固定 UA `Nginx-Checker/1.0`、5 秒超时去请求目标；它**清空上游 Cookie**、不回写 Set-Cookie，只用于探活，不会登录被测系统。完整契约见 `references/api-contract.md`。
 
 **判定矩阵**（以两条 curl 的 HTTP 码 / 连通性为准，不是看业务内容）：
 
