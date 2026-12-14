@@ -31,6 +31,7 @@ Content-Type: application/json
 - 用例计数：`total/passed/failed/cancelled/warnings`；`traceWarnings`（过程漂移，**与视觉告警独立**）、`durationSeconds`、`tokenCount`、`startTime/endTime`；`warnings`/`traceWarnings` 都不等于用例失败。
 - `attempts[]`：每条是一次用例尝试。关键字段：`id`（**= attemptId，本地日志目录名后缀**）、`caseId`、`caseName`、`runnerType`（`local`/`cloud`）、`runnerUuid`、`status`、`errorCode`、`errorMessage`、`failureResponsibility`、`failurePhase`、`failureScope`、`resultSummary`、`midsceneReportUri`——**用例级 pass/fail、失败原因、日志寻址的第一真相源**。`errorCode=runner_initialization_failed` 表示执行端准备阶段失败（用例未开始，`failureResponsibility=runner` / `failurePhase=setup` / `failureScope=system`），不是用例问题。（`executionToken` 不返回。）
 - `attempts[].resultSummary.trace`：服务端裁定后的回放结论 `baselineId`、`hitCount`、`missCount`、`stepCount`、`drift`、`baselineInvalid`、`autoMaskCount`、`autoMaskActionCount`、`candidateId`。执行端只上报逐步证据，自带结论字段不被采信；归因以这里为准，不要本地按截图自己算命中。
+- **视觉差异三分类（`diffCause` / `verdict`）**：终态 `qa_comparison` 与轨迹步骤共用一套 AI 裁决，`diffCause` ∈ `ui_error`（明显 UI 变形/错误，图片变空白/破图由渲染树确定性判此值）| `data`（数据内容变化）| `style`（其余样式更新）| `unknown`（模型失败/输出不合规/无结论）。服务端派生 `verdict`：`ui_error`⇒`failed`（失败码 `visual_ui_error`，`failureResponsibility=test`/`failurePhase=execute`/`failureScope=case`，不自动重试）；`data`⇒`passed`（差异写忽略区）；`style`/`unknown`⇒`warning`。优先级 **失败 > 告警 > 数据**，一次执行终态与轨迹都判 ui_error 只落一个 `visual_ui_error`。没有基线、或没有 `diffCause`（旧 runner/基线图缺失/模型不可用）时不判失败、最高 `warning`。报告页可人工改判（只作用当前生效基线、写审计），带 `diffCause` 的失败对比不留候选，`candidateState='none'`——接受新样式走「设为基线」。
 - 轮询设总超时（建议 30 分钟），超时标 `needs_human`；实时进度可选订阅 `GET /test-runs/<id>/events`（SSE，`run-update` 事件带 run 摘要 + `logs[]`）。
 
 ### 4) 读日志与报告（失败归因必做，本地优先）
@@ -66,7 +67,9 @@ Content-Type: application/json
 - `targetType` 五值：`web`（默认，网页）/ `android` / `ios`（预留，runner 未实现，执行报 `unsupported_target`）/ `computer`（macOS 桌面原生 App）/ `windows`（Windows 桌面原生 App）。界面名「项目类型」即此字段。**「项目类型」与宿主 OS 正交**——Windows 宿主上也能跑 web 项目，只有声明 `windows` 的才是「测 Windows 桌面应用」。
 - **派单按目标端严格相等匹配**：runner 心跳上报 `capabilities.targetType`，平台只把它派给 `targetType` 相等的项目。Mac runner 领不到 Windows 单；没有匹配且在线的执行机时 attempt 保持 `queued` 直到超时、报「缺 windows 能力执行端」，不翻转云。
 - **`runners/index` 不返回 `targetType`**（`qa_runner` 表无此列，只在心跳里）——API 无法确认某台在线机是否为目标端能力。只能靠：接入命令带对 `--target-type`，再以执行时 `attempts[].errorMessage` 的「等待目标端匹配：项目要求 X，本执行机为 Y」为准判断是否装对。
-- `POST /projects/<id>/runner-token` 取 token；接入命令 `npx aitestuirunner join --url https://aitestui.com/api --token <token> [--target-type <web|android|computer|windows>]`——web 可省略（默认 web），**桌面/移动项目必须带对应值，否则按 web 上报、永远领不到任务**。桌面端 join 自动跳过 Chromium 安装。执行日常用 `npx aitestuirunner start`。
+- `GET /projects/<id>/runner-token` 取 token（**所有项目成员可读**）；接入命令 `npx aitestuirunner join --url https://aitestui.com/api --token <token> [--target-type <web|android|computer|windows>]`——web 可省略（默认 web），**桌面/移动项目必须带对应值，否则按 web 上报、永远领不到任务**。桌面端 join 自动跳过 Chromium 安装。执行日常用 `npx aitestuirunner start`。
+- **多项目共用一个测试机（同一 token 填到多个项目）**：`PUT /projects/<id>/runner-token`，body `{"token":"<base64url 明文，8~128 字符>"}`，**仅项目 Admin**（`assertAdmin`，普通成员 403）。平台 `authenticateRunner` 按 token 反查 `RunnerAuthentication.projects` 项目集合，claim / 写回 / STS 一律按「属于项目集合」放行，runner 本身零改动。`GET` 只读可看、不终止任务；`PUT` 填同值幂等短路（不写库、不停任务），**换值会终止本项目在跑的 local attempt**（`error_code='runner_token_rotated'`）。`/runner-token/rotate` 轮换同样仅 Admin、终止本项目 local attempt。**已知展示边界**：`qa_runner.project_id` 只记主项目（登记 token 的项目里 id 最小者），共用机器仅在**主项目**的 `runners/index` 列表可见——在别的项目按 `projectId` 查不到在线机**不等于没有可共用的测试机**，以 token 一致性 + 实际认领为准。
+- **共用不改变调度偏好与目标端**：每个项目仍要各自 `PATCH /projects/<id>/execution-settings` 切 `runnerPreference='local'`；目标端能力（心跳 `capabilities.targetType`）与各项目 `targetType` 严格相等匹配，共用机器只能领目标端一致的项目任务。
 - 触发执行时的 `runnerPreference` 入参覆盖项目偏好，但受**死锁矩阵**：cloud 项目传 `local`、local 项目传 `cloud` 都返回 422。所以 skill 一般**不传**，让项目偏好生效；只有用户明确要求且项目偏好一致时才传。
 - local 任务只被 `authentication.type==='local'` 且项目/目标端匹配的在线 runner 认领；无人认领则队列超时。**本地模式要先确认有目标端匹配、在线的 local runner**。
 - 云执行时日志只在云端 OSS，本地 `.h5qa-runs` 无目录——这正是 `RUNNER_MODE` 要与 `attempt.runnerType` 对齐校验的原因。
@@ -88,8 +91,9 @@ N = 用户显式数量 ? min(100, 用户数量)
 
 ### 8) 基线回放与告警（视觉 vs 过程）
 - 平台按「用例 + 分支 + 环境」维护两类基线：终态视觉基线、过程轨迹基线。用例在该作用域**首次成功且库中还没有可比基线**时，服务端自动用这次结果建基；之后重跑命中步骤直接回放、不调模型，全部步骤命中时跳过完成判定与目标校验，`tokenCount` 可以接近 0（终态视觉仍可能调用模型，别承诺必然为 0）。用例 prompt / 变量改动导致不变量变化，回放回退 AI 是正常的。
-- `GET /test-runs/get` run 级：`warnings`＝终态视觉差异数，`traceWarnings`＝过程漂移数，独立计数、**都不等于用例失败**；attempt 的 `resultSummary.trace` 结论见第 3 节。归因顺序：先按失败码判执行端 / 平台问题，再看两类告警与逐步证据决定改用例还是换基线；告警本身不是失败。
+- `GET /test-runs/get` run 级：`warnings`＝终态视觉差异**告警数**，`traceWarnings`＝过程漂移**告警数**，独立计数；这两个告警计数不等于用例失败，但视觉差异未必只是告警——被 AI 判为明显 UI 错误时用例直接 `failed`（`visual_ui_error`，见第 3 节 `diffCause`），不计入 `warnings`。attempt 的 `resultSummary.trace` 结论见第 3 节。归因顺序：先按失败码判执行端 / 平台问题与视觉 UI 错误，再看两类告警与逐步证据决定改用例还是换基线；告警本身不是失败。
 - 验证码被真正校验的用例：输入步每轮调用 AI 识别、不走轨迹回放，不计漂移和告警；用例写明固定值或走变量则照常回放。验证码图片内容刷新不算差异，但图片空白/破图或控件消失仍告警；页面框架自增 id 在对比时归一。
+- **浏览器态快照种植降级**：`LOCAL_STORAGE`/`SESSION_STORAGE` 在入口文档创建时（`addInitScript`）、页面脚本之前种植，带 origin 守卫（只写入口 origin、单次种植）。入口 JS 客户端跳 SSO 已能正确种植、不再报 `browser_state_inject_failed`；**入口服务器直接 302 跳走**（入口文档从未创建）时降级为执行日志 `warn` 告警、继续执行，不翻转终态——归因时别把这类告警当注入硬失败。配置格式错（入口 URL 空）仍硬失败。
 - 把任意一次成功执行设为基线：`POST /test-runs/set-baseline`，body `{runId, testCaseId, projectId}` → `data:{baselineId, traceBaselineId, warning?}`。**会替换该作用域既有基线，先问用户确认，不要自动调用**。限制：run 属于该项目、用例与该 run 同分支、对应用例 attempt 必须 `status=passed`；**没有终态截图或没有渲染树直接拒绝**，不能设基。作用域严格取该 run 自身的分支 / 环境（不是默认分支、不是空环境）。若该执行没有步骤截图材料，只建终态视觉基线，`traceBaselineId=null` 并返回 `warning`（过程回放仍用原基线），不伪造证据。平台已无调试运行链路，设基不存在"非 debug"之类的额外状态限制。
 
 ## 接入准备（先按名复用，找不到再新建）
@@ -167,7 +171,7 @@ curl -sS --max-time 10 \
 - nginx 行为：`proxy_pass $arg_url`；**清空上游 Cookie**（`proxy_set_header Cookie ""`）、固定 UA `Nginx-Checker/1.0`、连接/发送/读取均 5s 超时、不回写上游 Set-Cookie。即纯探活，不会登录被测系统。
 - 响应解读：拿到目标站点返回的任意 HTTP 码（含 401/403/500）＝云端**可达**；403/502/504（来自 nginx 且 body 是 Missing cookie/Bad Gateway/Gateway Timeout）、连接失败、超时无响应＝云端**不可达**。区分 nginx 的 403（body `Missing cookie h5qa_sid`）与目标站点自己的 403（业务页面）。
 
-**判定矩阵**：本地通 + 云端通 → 公网（默认云 runner）；本地通 + 云端不通 → 内网；本地不通 → 地址/本机网络问题，停下问用户。**判为内网后**（含上面短路的私网地址）：先 `GET /runners/index?projectId=<>&pageSize=100` 查有无 `online=1` 本地机——有就复用、切 local 后直接继续；没有则**先用大白话询问用户是否要在本机安装并启动测试机程序**——同意就按下方命令在当前机器装+启动，不同意就把命令给用户自己决定装在哪台。桌面/移动项目同样走这套「查在线机 → 询问 → 装/启动 → 切 local → 确认在线」，只是跳过探活。
+**判定矩阵**：本地通 + 云端通 → 公网（默认云 runner）；本地通 + 云端不通 → 内网；本地不通 → 地址/本机网络问题，停下问用户。**判为内网后**（含上面短路的私网地址）：先 `GET /runners/index?projectId=<>&pageSize=100` 查有无 `online=1` 本地机——有就复用、切 local 后直接继续；查不到时**先问用户是否已有测试机在别的项目跑、要不要共用**：有则 `GET /projects/<源项目id>/runner-token` 取 token + `PUT /projects/<本项目id>/runner-token` 填同值（仅 Admin、见「runner 调度」节），共用机在别的项目列表查不到属正常；确实没有才**用大白话询问用户是否要在本机安装并启动测试机程序**——同意就按下方命令在当前机器装+启动，不同意就把命令给用户自己决定装在哪台。桌面/移动项目同样走这套「查在线机 → 问共用 → 询问 → 装/启动 → 切 local → 确认在线」，只是跳过探活。
 
 **内网项目要串的三个端点**（均带 PAT Bearer）：
 
