@@ -32,7 +32,7 @@ Content-Type: application/json
 - `attempts[]`：每条是一次用例尝试。关键字段：`id`（**= attemptId，本地日志目录名后缀**）、`caseId`、`caseName`、`runnerType`（`local`/`cloud`）、`runnerUuid`、`status`、`errorCode`、`errorMessage`、`failureResponsibility`、`failurePhase`、`failureScope`、`resultSummary`、`midsceneReportUri`——**用例级 pass/fail、失败原因、日志寻址的第一真相源**。`errorCode=runner_initialization_failed` 表示执行端准备阶段失败（用例未开始，`failureResponsibility=runner` / `failurePhase=setup` / `failureScope=system`），不是用例问题。（`executionToken` 不返回。）
 - `attempts[].resultSummary.trace`：服务端裁定后的回放结论 `baselineId`、`hitCount`、`missCount`、`stepCount`、`drift`、`baselineInvalid`、`autoMaskCount`、`autoMaskActionCount`、`candidateId`。执行端只上报逐步证据，自带结论字段不被采信；归因以这里为准，不要本地按截图自己算命中。
 - **视觉差异三分类（`diffCause` / `verdict`）**：终态 `qa_comparison` 与轨迹步骤共用一套 AI 裁决，`diffCause` ∈ `ui_error`（明显 UI 变形/错误，图片变空白/破图由渲染树确定性判此值）| `data`（数据内容变化）| `style`（其余样式更新）| `unknown`（模型失败/输出不合规/无结论）。服务端派生 `verdict`：`ui_error`⇒`failed`（失败码 `visual_ui_error`，`failureResponsibility=test`/`failurePhase=execute`/`failureScope=case`，不自动重试）；`data`⇒`passed`（差异写忽略区）；`style`/`unknown`⇒`warning`。优先级 **失败 > 告警 > 数据**，一次执行终态与轨迹都判 ui_error 只落一个 `visual_ui_error`。没有基线、或没有 `diffCause`（旧 runner/基线图缺失/模型不可用）时不判失败、最高 `warning`。报告页可人工改判（只作用当前生效基线、写审计），带 `diffCause` 的失败对比不留候选，`candidateState='none'`——接受新样式走「设为基线」。
-- 轮询设总超时（建议 30 分钟），超时标 `needs_human`；实时进度可选订阅 `GET /test-runs/<id>/events`（SSE，`run-update` 事件带 run 摘要 + `logs[]`）。
+- 轮询设总超时（建议 30 分钟），超时标 `needs_human`；需要执行日志时按需调 `GET /test-runs/<runId>/logs?after=<lastLogId>`，`after` 是上一批最后一条日志 id，单次最多返回 500 条。
 
 ### 4) 读日志与报告（失败归因必做，本地优先）
 
