@@ -33,6 +33,7 @@ Content-Type: application/json
 - `attempts[].resultSummary.trace`：服务端裁定后的回放结论 `baselineId`、`hitCount`、`missCount`、`stepCount`、`drift`、`baselineInvalid`、`autoMaskCount`、`autoMaskActionCount`、`candidateId`。执行端只上报逐步证据，自带结论字段不被采信；归因以这里为准，不要本地按截图自己算命中。
 - **视觉差异三分类（`diffCause` / `verdict`）**：终态 `qa_comparison` 与轨迹步骤共用一套 AI 裁决，`diffCause` ∈ `ui_error`（明显 UI 变形/错误，图片变空白/破图由渲染树确定性判此值）| `data`（数据内容变化）| `style`（其余样式更新）| `unknown`（模型失败/输出不合规/无结论）。服务端派生 `verdict`：`ui_error`⇒`failed`（失败码 `visual_ui_error`，`failureResponsibility=test`/`failurePhase=execute`/`failureScope=case`，不自动重试）；`data`⇒`passed`（差异写忽略区）；`style`/`unknown`⇒`warning`。优先级 **失败 > 告警 > 数据**，一次执行终态与轨迹都判 ui_error 只落一个 `visual_ui_error`。没有基线、或没有 `diffCause`（旧 runner/基线图缺失/模型不可用）时不判失败、最高 `warning`。报告页可人工改判（只作用当前生效基线、写审计），带 `diffCause` 的失败对比不留候选，`candidateState='none'`——接受新样式走「设为基线」。
 - 轮询设总超时（建议 30 分钟），超时标 `needs_human`；需要执行日志时按需调 `GET /test-runs/<runId>/logs?after=<lastLogId>`，`after` 是上一批最后一条日志 id，单次最多返回 500 条。
+- **浏览器实时态与 skill 无关**：平台浏览器端用 WebSocket（`web` 命名空间）推账号级权威快照（积分余额、活跃执行摘要、充值订单、在线测试机），重连后拉一次初始化快照；用户端 SSE 与四处定时轮询已删除。本 skill 用 PAT Bearer 无头调用，**不接 WebSocket、不订阅 SSE、不做事件流**，终态与日志仍走上面的 HTTP 端点；不要去找 `GET /test-runs/<id>/events`。
 
 ### 4) 读日志与报告（失败归因必做，本地优先）
 
@@ -54,10 +55,10 @@ Content-Type: application/json
 - 宿主侧若 runner 跑在 Docker：容器 `/app/.h5qa-runs` 通常挂载到宿主 `<instance>/runs`，`LOCAL_RUNNER_ROOT` 传容器工作目录还是宿主挂载路径取决于 skill 进程能否直连该目录。可参考 `runner/scripts/collect-runner-logs.py`（`--runs-root` 归档 `<runId>-<attemptId>` 的 log/report）。
 
 #### 4B) 云 runner 日志（`RUNNER_MODE=cloud`，或本地不可用时兜底）
-`GET /test-runs/<runId>/artifacts` → `data:[{attemptId,type,objectKey,mimeType,byteSize}]`（仅 `status=uploaded`）。`type` 枚举：
+`GET /test-runs/<runId>/artifacts` → `data:[{attemptId,type,objectKey,mimeType,byteSize,previewUrl}]`（仅 `status=uploaded`）。`type` 枚举：
 - `runner-log`：**失败全程日志**（脱敏后的 Midscene topic log + tee 窗口切片，**2MB 尾截**，仅 failed 上传）——云的失败归因主渠道；
 - `midscene-report`：可视化 HTML 报告；`screenshot`：最终截图；`caselog-video`：录像；`pixel-diff`：视觉差异。
-- `objectKey` 是对象键、**不是 URL**。拼公开域名：`https://static.appkc.com/<objectKey去掉前导/与旧域名>`（生产缺省；若平台配了 `VITE_OSS_PUBLIC_BASE` 以它为准）。`curl` 拉文本读尾部。
+- **`previewUrl` 优先**：项目启用自定义存储时服务端下发解析好的绝对 http(s) 地址（`custom_oss` 按预览规则拼、`custom_upload` 用接口返回的地址），**原样使用，不做域名归一化/重拼**。没有覆盖时该字段为 `null`，此时才用 `objectKey` 拼公开域名：`https://static.appkc.com/<objectKey去掉前导/与旧域名>`（生产缺省；若平台配了 `VITE_OSS_PUBLIC_BASE` 以它为准）。`curl` 拉文本读尾部。
 - 云 runner 是另一容器/进程，**本地 `.h5qa-runs` 不会有它的日志**，必须走本路径。
 
 **兜底**：本地目录读不到且云 `artifacts` 无 `runner-log`，且 `errorMessage` 也空 → **不得猜着改用例**，标 `needs_human`。
@@ -67,7 +68,7 @@ Content-Type: application/json
 - `targetType` 五值：`web`（默认，网页）/ `android` / `ios`（预留，runner 未实现，执行报 `unsupported_target`）/ `computer`（macOS 桌面原生 App）/ `windows`（Windows 桌面原生 App）。界面名「项目类型」即此字段。**「项目类型」与宿主 OS 正交**——Windows 宿主上也能跑 web 项目，只有声明 `windows` 的才是「测 Windows 桌面应用」。
 - **派单按目标端严格相等匹配**：runner 心跳上报 `capabilities.targetType`，平台只把它派给 `targetType` 相等的项目。Mac runner 领不到 Windows 单；没有匹配且在线的执行机时 attempt 保持 `queued` 直到超时、报「缺 windows 能力执行端」，不翻转云。
 - **`runners/index` 不返回 `targetType`**（`qa_runner` 表无此列，只在心跳里）——API 无法确认某台在线机是否为目标端能力。只能靠：接入命令带对 `--target-type`，再以执行时 `attempts[].errorMessage` 的「等待目标端匹配：项目要求 X，本执行机为 Y」为准判断是否装对。
-- `GET /projects/<id>/runner-token` 取 token（**所有项目成员可读**）；接入命令 `npx aitestuirunner join --url https://aitestui.com/api --token <token> [--target-type <web|android|computer|windows>]`——web 可省略（默认 web），**桌面/移动项目必须带对应值，否则按 web 上报、永远领不到任务**。桌面端 join 自动跳过 Chromium 安装。执行日常用 `npx aitestuirunner start`。
+- `GET /projects/<id>/runner-token` 取 token（**仅项目 Admin 可读**，普通成员 403；查看/生成/轮换都已收窄到 Admin，**不要再写「成员复制启动命令」**）；接入命令 `npx aitestuirunner join --url https://aitestui.com/api --token <token> [--target-type <web|android|computer|windows>]`——web 可省略（默认 web），**桌面/移动项目必须带对应值，否则按 web 上报、永远领不到任务**。桌面端 join 自动跳过 Chromium 安装。执行日常用 `npx aitestuirunner start`。
 - **多项目共用一个测试机（同一 token 填到多个项目）**：`PUT /projects/<id>/runner-token`，body `{"token":"<base64url 明文，8~128 字符>"}`，**仅项目 Admin**（`assertAdmin`，普通成员 403）。平台 `authenticateRunner` 按 token 反查 `RunnerAuthentication.projects` 项目集合，claim / 写回 / STS 一律按「属于项目集合」放行，runner 本身零改动。`GET` 只读可看、不终止任务；`PUT` 填同值幂等短路（不写库、不停任务），**换值会终止本项目在跑的 local attempt**（`error_code='runner_token_rotated'`）。`/runner-token/rotate` 轮换同样仅 Admin、终止本项目 local attempt。**已知展示边界**：`qa_runner.project_id` 只记主项目（登记 token 的项目里 id 最小者），共用机器仅在**主项目**的 `runners/index` 列表可见——在别的项目按 `projectId` 查不到在线机**不等于没有可共用的测试机**，以 token 一致性 + 实际认领为准。
 - **共用不改变调度偏好与目标端**：每个项目仍要各自 `PATCH /projects/<id>/execution-settings` 切 `runnerPreference='local'`；目标端能力（心跳 `capabilities.targetType`）与各项目 `targetType` 严格相等匹配，共用机器只能领目标端一致的项目任务。
 - 触发执行时的 `runnerPreference` 入参覆盖项目偏好，但受**死锁矩阵**：cloud 项目传 `local`、local 项目传 `cloud` 都返回 422。所以 skill 一般**不传**，让项目偏好生效；只有用户明确要求且项目偏好一致时才传。
@@ -171,17 +172,36 @@ curl -sS --max-time 10 \
 - nginx 行为：`proxy_pass $arg_url`；**清空上游 Cookie**（`proxy_set_header Cookie ""`）、固定 UA `Nginx-Checker/1.0`、连接/发送/读取均 5s 超时、不回写上游 Set-Cookie。即纯探活，不会登录被测系统。
 - 响应解读：拿到目标站点返回的任意 HTTP 码（含 401/403/500）＝云端**可达**；403/502/504（来自 nginx 且 body 是 Missing cookie/Bad Gateway/Gateway Timeout）、连接失败、超时无响应＝云端**不可达**。区分 nginx 的 403（body `Missing cookie h5qa_sid`）与目标站点自己的 403（业务页面）。
 
-**判定矩阵**：本地通 + 云端通 → 公网（默认云 runner）；本地通 + 云端不通 → 内网；本地不通 → 地址/本机网络问题，停下问用户。**判为内网后**（含上面短路的私网地址）：先 `GET /runners/index?projectId=<>&pageSize=100` 查有无 `online=1` 本地机——有就复用、切 local 后直接继续；查不到时**先问用户是否已有测试机在别的项目跑、要不要共用**：有则 `GET /projects/<源项目id>/runner-token` 取 token + `PUT /projects/<本项目id>/runner-token` 填同值（仅 Admin、见「runner 调度」节），共用机在别的项目列表查不到属正常；确实没有才**用大白话询问用户是否要在本机安装并启动测试机程序**——同意就按下方命令在当前机器装+启动，不同意就把命令给用户自己决定装在哪台。桌面/移动项目同样走这套「查在线机 → 问共用 → 询问 → 装/启动 → 切 local → 确认在线」，只是跳过探活。
+**判定矩阵**：本地通 + 云端通 → 公网（默认云 runner）；本地通 + 云端不通 → 内网；本地不通 → 地址/本机网络问题，停下问用户。**判为内网后**（含上面短路的私网地址）：先 `GET /runners/index?projectId=<>&pageSize=100` 查有无 `online=1` 本地机——有就复用、切 local 后直接继续；查不到时**先问用户是否已有测试机在别的项目跑、要不要共用**：有则 `GET /projects/<源项目id>/runner-token` 取 token + `PUT /projects/<本项目id>/runner-token` 填同值（**读写均仅 Admin**，见「runner 调度」节），共用机在别的项目列表查不到属正常；确实没有才**用大白话询问用户是否要在本机安装并启动测试机程序**——同意就按下方命令在当前机器装+启动，不同意就把命令给用户自己决定装在哪台。桌面/移动项目同样走这套「查在线机 → 问共用 → 询问 → 装/启动 → 切 local → 确认在线」，只是跳过探活。
 
 **内网项目要串的三个端点**（均带 PAT Bearer）：
 
 | 目标 | 端点 | 要点 |
 |---|---|---|
-| 取 runner 接入 token | `GET /projects/<projectId>/runner-token` | 返回 `{token}`（`data.token`），即项目共享 runner token，用于拼 join 命令；勿与 PAT 混用 |
+| 取 runner 接入 token | `GET /projects/<projectId>/runner-token` | 返回 `{token}`（`data.token`），即项目共享 runner token，用于拼 join 命令；**仅项目 Admin**（普通成员 403），勿与 PAT 混用 |
 | 切本地执行偏好 | `PATCH /projects/<projectId>/execution-settings` | body `{"runnerPreference":"local"}`；不切则本地 runner 报 `project_preference_cloud` 领不到任务。仅 `local\|cloud` 两值 |
 | 确认 runner 上线 | `GET /runners/index?projectId=<>&pageSize=100` | 列表项 `online=1` / `status` / `lastHeartbeatAt`（心跳驱动）；公网项目无需此步 |
 
 **安装并启动本地 runner（无在线机时，先询问用户同意）**：先用大白话问「要不要在这台电脑安装并启动测试机程序」，用户同意才在当前机器执行平台现成命令 `npx aitestuirunner join --url https://aitestui.com/api --token <runner-token>`（web 项目缺省目标端）；`--url` 是**去掉 `/v1` 的 API 基址**（runner path 自带 `/v1`，传 `/api/v1` 会拼成 `/api/v1/v1/...`）。**桌面/移动项目必须追加 `--target-type <windows|computer|android>`**，否则 runner 按 web 上报、永远领不到任务。`join` 自动写配置 + 装 Chromium（桌面端跳过）+ 自检 + **常驻启动**（后台方式、别阻塞会话）；之后每天只需 `npx aitestuirunner start`。执行前先确认这台机器能访问内网/被测应用（桌面项目还要是能启动被测应用的那台 OS）；runner token 只在命令里用、不回显、不进产物。**只做接入准备，不代替执行用例**。用户不同意或想装到别的机器 → 把命令给他、由他决定装在哪，skill 不替他执行。装完轮询 `runners/index` 确认在线再继续。
+
+## 项目自定义存储（数据不出内网；仅核对，不代配置）
+
+项目可覆盖全局默认存储，让终态截图、逐步截图、像素差异、录像、渲染树、基线图、变量附件、报告与失败日志包等产物留在内网。未配置覆盖的项目行为逐字不变。配置入口只在项目页「项目 → 配置 → 存储」，端点是项目作用域（**不带 `/admin/` 前缀、无 `@Perm`**），**仅项目 Admin 可调用**：
+
+| 目标 | 端点 | 要点 |
+|---|---|---|
+| 查看配置 | `GET /projects/<projectId>/storage-config` | 无配置返回 `null`；凭证**永不回显**，只有 `credentialConfigured: true/false` |
+| 保存配置 | `PUT /projects/<projectId>/storage-config` | body 字段见下；凭证留空＝维持原值（写后不可读回） |
+| 启停配置 | `PATCH /projects/<projectId>/storage-config` | body `{"enabled":true\|false}`；配置行只停用不删除 |
+| 测试链路 | `POST /projects/<projectId>/storage-config/test` | 服务端写探针→读回→解析预览→清理，逐步返回成功/失败与卡点；不写真实产物 |
+
+- `provider` 只有两种：`custom_oss`（S3 兼容对象存储，服务端用项目凭证签一次 PUT，测试机只发 HTTP PUT、**不持有对象存储密钥**；界面显示「阿里云 OSS」，兼容 MinIO/COS/OBS）与 `custom_upload`（自定义上传接口）。**没有配置行＝全局默认存储**，不是一个 provider。
+- `custom_oss` 必填 `accessKeyId`/`accessKeySecret` + `previewRule`（支持 `{endpoint}`、`{bucket}`、`{region}`、`{objectKey}`）；标准 OSS 域名可从预览规则自动推断 `endpoint`/`bucket`/`region`，用 CDN/CNAME 域名时需在高级设置补上传接口与 Bucket（路径风格签名与 SigV4 scope 都依赖它们）。
+- `custom_upload` 必填 `endpoint`，`token` 可空。runner 按契约 `POST {endpoint}`，请求头带 `Authorization: Bearer <token>`（无 token 则省略）、`X-H5QA-Object-Key`、`X-H5QA-Mime-Type`，请求体是产物原始字节；接口返回 2xx JSON `{"url":"<绝对地址>"}`。服务端直接 GET 该地址读取产物，**必须可匿名读取**；查看运行日志走 JS `fetch`，该地址还必须返回 `Access-Control-Allow-Origin`（值与站点 Origin 匹配或 `*`，fetch 不带凭证）；平台不调用 DELETE，对象生命周期由接口自管。非 2xx / 非法 JSON / `url` 缺失或非绝对地址均视为上传失败。
+- **三方可达是硬约束**：存储接口与预览源要同时被测试机、平台服务、用户浏览器访问到；站点是 https 时预览源也必须是 https（否则混合内容被拦）。配置保存时有提示，执行前由用户/Admin 确认；平台不按测试机类型拦截派单。
+- **fail-closed**：执行开始时快照有效存储配置，中途改配置只影响后续执行。配置不可达 / 凭证失效 / 上传失败 → run 失败、`errorCode=artifact_upload_failed`，**绝不回落公网默认存储**，机器费与时长费照收；渲染树读取、产物删除、基线比对、差异裁决、变量附件上传等服务端路径同样不回落。存储故障时连失败日志包也可能传不上去，只剩 DB 里的终止原因可查。
+- **旧数据不迁移**：存量基线图和变量附件是公网绝对地址，无公网出口的测试机可能取不到；切换后让用户重建基线、重新上传附件。测试机版本不做拦截，老版本会把产物传到公网默认存储，需由用户自行保证已升级。
+- **skill 纪律**：不代填 AccessKey / 上传 token，不擅自保存或启停配置；只在用户提到自定义存储时核对上述约束，把不达标项写进 `summary.md`，失败按 `artifact_upload_failed` 归因。产物地址一律以 artifacts 的 `previewUrl` 为准。
 
 ## 灌入用例（阶段 4）
 
@@ -236,5 +256,7 @@ curl -sS --max-time 10 \
 - 「一个端点完成全部初始化」的聚合接口 —— 目前只能串多个现有端点。
 - 平台内的「上传文档→生成用例」UI 入口 —— 目前生成只能在平台外（本 skill）。
 - 导入接口回传 caseId —— 目前只回计数，需要按 code 反查。
+- 本 skill 接 WebSocket / 订阅 SSE —— 浏览器端实时态由平台 WebSocket 权威快照负责，skill 只走 HTTP 轮询与按需日志端点。
+- 本 skill 代填项目存储密钥或改存储配置 —— 凭证只由项目 Admin 在平台填写，skill 只核对与归因。
 
 保密变量经 API 写入**已经支持**（用单条 `add`/`edit` 带 `type:'secret'`），不再列入待改造项；`batch` 仍然不支持 secret，别把两者混为一谈。

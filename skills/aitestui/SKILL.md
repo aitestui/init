@@ -2,18 +2,18 @@
 name: aitestui
 display_name: aitestui 接入基线用例自动生成
 display_name_en: aitestui Onboarding Baseline Autocase
-description: 为「接入 aitestui 的新系统」从系统手册等文档自动生成接入基线用例集，用平台自身能力完成「识别项目类型 → 建项目/环境 → 配登录态 → 生成用例 → 导入 → 平台执行 → 读日志 → 改用例重跑」全链路。网页项目自动判公网/内网，内网引导装本地 runner；Windows 桌面等非网页项目强制本地 runner。涉及上传附件的功能不猜测文件用途，先提示/教用户配置或与用户确认。用户提供平台身份令牌 + 一句话参数（文档/站点或应用/环境/数量/层级/被测系统账号密码）即可，AI 全部通过平台 API 驱动，不自己开浏览器。当用户想「根据文档自动写 aitestui 测试用例」「降低用例初始化工作量」「一句话初始化 N 条核心用例」「批量接入系统/铺冒烟用例」「接入内网系统」「接入 Windows 桌面应用」时使用。
-description_zh: 给一份系统手册，自动识别项目类型（网页/Windows 桌面等）、建项目配变量、生成基线测试用例、导入 aitestui、平台执行并按真实日志改用例到全过，最后交付执行总结与截图，大幅降低新系统接入的用例初始化工作量。
-description_en: From a system manual, detect project type (web / Windows desktop), set up project and variables, generate baseline test cases, import to aitestui, run them on the platform and fix cases against real logs until passing, then deliver a summary with screenshots.
+description: 为「接入 aitestui 的新系统」从系统手册等文档自动生成接入基线用例集，用平台自身能力完成「识别项目类型 → 建项目/环境 → 配登录态 → 生成用例 → 导入 → 平台执行 → 读日志 → 改用例重跑」全链路。网页项目自动判公网/内网，内网引导装本地 runner；Windows 桌面等非网页项目强制本地 runner。项目可配置自定义存储让截图、日志等产物留在内网，执行进度由平台实时推送。涉及上传附件的功能不猜测文件用途，先提示/教用户配置或与用户确认。用户提供平台身份令牌 + 一句话参数（文档/站点或应用/环境/数量/层级/被测系统账号密码）即可，AI 全部通过平台 API 驱动，不自己开浏览器。当用户想「根据文档自动写 aitestui 测试用例」「降低用例初始化工作量」「一句话初始化 N 条核心用例」「批量接入系统/铺冒烟用例」「接入内网系统」「接入配置了自定义存储的项目」「接入 Windows 桌面应用」时使用。
+description_zh: 给一份系统手册，自动识别项目类型（网页/Windows 桌面等）、建项目配变量、生成基线测试用例、导入 aitestui、平台执行并按真实日志改用例到全过，最后交付执行总结与截图；支持内网系统与项目级自定义存储，大幅降低新系统接入的用例初始化工作量。
+description_en: From a system manual, detect project type (web / Windows desktop), set up project and variables, generate baseline test cases, import to aitestui, run them on the platform and fix cases against real logs until passing, then deliver a summary with screenshots. Supports intranet systems and project-scoped custom storage.
 examples_zh:
 - "用户身份 atu_xxx:123 读取当前目录文档，初始化 10 条核心测试用例，环境 testrun222，站点 https://example.com，账号 mahy 密码 1234"
-- "接入内网系统，读取手册生成基线用例并跑通，站点 http://10.0.0.10:8080"
+- "接入内网系统、项目配了自定义存储不能让数据出外网，读取手册生成基线用例并跑通，站点 http://10.0.0.10:8080"
 - "接入 Windows 桌面应用，读取手册初始化 10 条核心用例，应用名「XX 客户端」"
 examples_en:
 - "My platform token atu_xxx:123, read docs in current directory, initialize 10 core test cases, env testrun222, site https://example.com"
-- "Onboard an intranet system: read the manual, generate baseline cases and run them, site http://10.0.0.10:8080"
+- "Onboard an intranet system with custom storage: read the manual, generate baseline cases and run them, site http://10.0.0.10:8080"
 - "Onboard a Windows desktop app: read the manual, initialize 10 core cases, app name XX"
-version: 1.8.0
+version: 1.9.0
 author: aitestui
 ---
 
@@ -80,6 +80,7 @@ Content-Type: application/json
 | 「账号 mahy，密码 1234」 | 被测系统 `USERNAME`/`PASSWORD` | 写成平台环境级 secret 变量 |
 | 「用户身份 token：xxx」（被测站点登录态） | 被测系统 `COOKIE` | 写成平台环境级 secret 变量 |
 | 「用 /path/合同模板.xlsx 测导入合同」（文件 + 对应功能同时给） | `ATTACH_FILE` + `ATTACH_FOR` | 唯一可自主完成附件用例的情形，见「附件变量类功能」门禁；只给文件没给用途、或只给功能没给文件，都不算 |
+| 「项目配了自定义存储 / 数据不能出内网 / 自定义 OSS / 自定义上传接口」 | `CUSTOM_STORAGE` | 接入准备增加存储核对（阶段 2a）；skill 不代填密钥、不改存储配置，只核对可达性并按存储失败码归因 |
 
 > **注意**：`DOC`（系统手册/文档目录）和 `ATTACH_FILE`（被测系统要上传的测试附件）是两回事，绝不能混用——手册是用来生成用例的依据，不是被测系统的输入文件。
 
@@ -198,13 +199,13 @@ Content-Type: application/json
    - **用户同意** → 走第 3 条，skill 在当前机器安装并启动（不要再把命令丢给用户自己折腾）。
    - **用户想装到别的机器 / 暂时不想装** → 走第 3 条末尾「自行安装」，给出命令让用户自己决定装在哪台。
 3. **让多个项目共用一台测试机（优先于装机）**：共用不是给 runner 换配置，而是把**同一个 Runner Token 填到多个项目**——平台按 token 反查项目集合，一台机器就能领这几个项目的任务，runner 本身零改动。
-   - **从哪里拿 token**：若已有项目 X 上装了测试机，`GET /projects/<X的id>/runner-token` 取它的 token（所有项目成员可读）。**绝不自己编造 token**，必须是平台原样返回的值。
+   - **从哪里拿 token**：若已有项目 X 上装了测试机，`GET /projects/<X的id>/runner-token` 取它的 token（**仅项目 Admin 可读**，普通成员返回 403）。**绝不自己编造 token**，必须是平台原样返回的值；当前 PAT 不是 Admin 就停下请 Admin 提供，或由 Admin 在平台「项目 → 配置 → 本地测试机」操作。Runner Token 的查看、生成与轮换都已收窄到项目 Admin。
    - **填到本项目**：`PUT /projects/<本项目id>/runner-token`，body `{"token":"<上一步原样值>"}`。**仅项目 Admin 可调用**（`assertAdmin`），普通成员会 403——遇到就停下请 Admin 操作，或由 Admin 在平台「项目 → 配置 → 本地测试机」里手动编辑 Token。返回值即写入的 token。
    - **风险与幂等**：值与当前相同则幂等返回、不写库、不停任务；**值不同会终止本项目正在跑的 local attempt**（`runner_token_rotated`），所以只在接入准备阶段做，任务执行中不要改。
    - **共用后每个项目仍要各自切好偏好**（下方第 5 条），共用 token 不改变 `runnerPreference`；目标端能力也仍是各项目自己的 `targetType`。
    - 这条同样是「只做接入准备，不代替执行用例」。
 4. **安装并启动测试机程序**（仅用户同意时。这是「skill 不自己干活」铁律的第二个例外，**只做接入准备，绝不用它代替执行用例**——用例仍由平台 runner 经 API 执行）：
-   - 用 `GET /projects/<projectId>/runner-token` 取该项目的 runner 接入 token（平台现有能力，不用用户去页面找）。
+   - 用 `GET /projects/<projectId>/runner-token` 取该项目的 runner 接入 token（**仅项目 Admin 可读**；普通成员 403 时请 Admin 代取或代操作，不要跳过、不要自己编造）。
    - **先确认当前机器是合适的那台**：web 私网地址（localhost/127./10./172.16-31./192.168./169.254. 等）要求当前机器能打开该站点；企业内网域名若当前机器也打不开，先问清楚再装；桌面项目要求当前机器就是能启动被测应用的那台（windows→Windows、computer→Mac、android→连着设备的机器）。
    - 执行安装+启动命令（web 项目不带目标端；**桌面/移动项目必须带对应值**，否则 runner 按 web 上报、永远领不到任务）：
      ```bash
@@ -219,6 +220,8 @@ Content-Type: application/json
 5. **切本地执行偏好**（第 1 条复用了、第 3 条共用了也仍要确认）：`PATCH /projects/<projectId>/execution-settings`，body `{"runnerPreference":"local"}`（见 api-contract）。这样触发执行时才会派给本地 runner；**不切的话本地 runner 报 `project_preference_cloud` 告警、领不到任务**。
 6. **确认在线**：再次 `GET /runners/index?projectId=<>&pageSize=100` 确认有 `online=1` 的本地 runner（新装的通常几十秒内上线）。**共用测试机的确认方式不同**：共用机只记在主项目名下，本项目列表可能一直查不到，此时改以「token 已与源项目一致 + 两边都切了 local + 阶段 5 实际能认领执行」为准，不要因为列表空就判失败、反复劝用户装机。确认后再进入阶段 3。
 7. 用户暂时不装、也没有在线机/共用机 → 记录到 `summary.md` 的阻塞项，用大白话说明「没有本地助手，这批用例跑不了」，暂停后续执行阶段，等用户装好再继续。
+
+**项目启用自定义存储时额外核对**（用户提到「数据不出内网 / 自定义 OSS / 自定义上传接口」就做）：这是项目级配置，密钥只由项目 Admin 在平台「项目 → 配置 → 存储」填写并用「测试链路」验证，**skill 不代填密钥、不擅自改动存储配置**。skill 只核对三件事：① 测试机已升级到认识新上传协议的版本——老版本测试机会把截图/日志传到公网默认存储，等于数据出网；② 存储接口与预览地址对**测试机、平台服务、用户浏览器**三方都可达，站点是 https 时预览源也必须是 https；③ 切换存储后旧基线图与变量附件仍指向公网地址，内网测试机可能取不到，必要时让用户重建基线、重新上传附件。核对结果（含不满足的项）写进 `summary.md`；不因此擅自跳过执行，但执行失败时按下面的存储失败口径归因。
 
 公网 web 项目则跳过本步骤 3，直接进入阶段 2；桌面应用项目本就是本地 runner，走完步骤 3（含目标端匹配确认）再进阶段 2。
 
@@ -303,16 +306,17 @@ Content-Type: application/json
 按数量决策 + 调用参数决定的范围执行：默认 **冒烟 → 核心 → 全量** 串行门禁；用户指定则**只跑指定范围**（「10 条核心」只跑这 10 条）。**单批执行任务 ≤ 50 条**：某层用例数 > 50 时，拆成多个子任务（每批 ≤ 50）串行触发 `batch-run`，一批全过再下一批——长任务失败归因慢、收益低。每批子流程：
 
 1. **触发执行**：`POST /test-runs/batch-run`，body `{"projectId","branchId","caseIds":[...],"environmentId":?,"name":"<批次名>"}` → `{id}`（runId）。只补跑/验证单条时用 `POST /test-runs/run`（`testCaseId`）——平台已无「调试运行」链路，这条端点是普通单次执行，不要再按"调试"理解。**不传 `runnerPreference`**，让项目偏好生效（强传冲突偏好会被 422 拒绝）。local 模式须有在线且**目标端能力匹配**的 runner，否则队列超时。桌面项目若一批长时间 `queued`，先看 `attempts[].errorMessage` 是否有「等待目标端匹配 / 缺 windows 能力执行端」——是则本地 runner 没带对 `--target-type`，引导用户重装，别改用例。
-2. **轮询终态**：`GET /test-runs/get?id=<runId>` 看 `data.status`（终态 `passed|failed|cancelled`）。退避轮询 + 总超时（30 分钟），超时标 `needs_human`。`data.attempts[]` 每条有 `id`（= attemptId）、`caseId`、`runnerType`、`runnerUuid`、`status`、`errorCode`、`errorMessage`、`failureResponsibility`、`failurePhase`、`failureScope`、`resultSummary`——**用例级 pass/fail、失败原因、日志寻址的第一真相源**。run 级还有 `warnings`（终态视觉差异告警数）、`traceWarnings`（过程漂移告警数）、`tokenCount`（模型消耗），这两个告警列**不等于用例失败**——但**视觉差异不一定只是告警**：平台对终态与过程差异做 AI 三分类，判为「明显 UI 变形或错误」时用例直接 `failed`、`errorCode=visual_ui_error`，不再计入 `warnings`（见第 4 条 (e) 与第 6 条）。`attempts[].resultSummary.trace` 带 `baselineId/hitCount/missCount/stepCount/drift`，由服务端裁定（执行端只上报证据），别自己按截图数命中。
+2. **轮询终态**：`GET /test-runs/get?id=<runId>` 看 `data.status`（终态 `passed|failed|cancelled`）。退避轮询 + 总超时（30 分钟），超时标 `needs_human`。**平台浏览器端已用 WebSocket 权威快照实时推送执行状态与积分（不再有 SSE 与固定间隔轮询），但本 skill 用 PAT 无头调 API、不接 WebSocket**：终态仍以这里的 HTTP 轮询为准，日志走下面的按需端点；不要再找 `.../events` 订阅端点（用户端已移除），重连与快照由平台前端自行处理。`data.attempts[]` 每条有 `id`（= attemptId）、`caseId`、`runnerType`、`runnerUuid`、`status`、`errorCode`、`errorMessage`、`failureResponsibility`、`failurePhase`、`failureScope`、`resultSummary`——**用例级 pass/fail、失败原因、日志寻址的第一真相源**。run 级还有 `warnings`（终态视觉差异告警数）、`traceWarnings`（过程漂移告警数）、`tokenCount`（模型消耗），这两个告警列**不等于用例失败**——但**视觉差异不一定只是告警**：平台对终态与过程差异做 AI 三分类，判为「明显 UI 变形或错误」时用例直接 `failed`、`errorCode=visual_ui_error`，不再计入 `warnings`（见第 4 条 (e) 与第 6 条）。`attempts[].resultSummary.trace` 带 `baselineId/hitCount/missCount/stepCount/drift`，由服务端裁定（执行端只上报证据），别自己按截图数命中。
 3. **读日志与报告**（失败归因必做，细节见 api-contract）：
    - **local（默认）**：从 `attempts[]` 按 `caseId` 取 attemptId，核对 `runnerType/runnerUuid`；直读 `<LOCAL_RUNNER_ROOT>/.h5qa-runs/<runId>-<attemptId>/` 下的 `log/*.log`（优先 `ai-call.log`、`planning.log`）和 `report/` 最新 `*.html`。重跑产生新 runId，绝不复用。日志 3 天保留、未脱敏，外发前脱敏。
-   - **cloud**：`GET /test-runs/<runId>/artifacts` 取 `objectKey`，拼 `https://static.appkc.com/<key>` 拉；`runner-log` 是脱敏失败全程日志，`midscene-report` 是 HTML 报告。
+   - **cloud**：`GET /test-runs/<runId>/artifacts` 取构件；**优先用返回的 `previewUrl`**（项目启用自定义存储时由服务端解析好），它为空才回退用 `objectKey` 拼 `https://static.appkc.com/<key>`（全局默认存储）。`runner-log` 是脱敏失败全程日志，`midscene-report` 是 HTML 报告。不要对 `previewUrl` 再做域名归一化或重拼。
    - 归档到 `output/<run>/runs/<runId>-<attemptId>/`。
 4. **失败 → 归因**（默认系统正常，文档可能落后，五类）：
    - (a) **用例问题**：元素描述不视觉化、断言平台判不了、`missing_variable`（附件变量名除外）、`entry_url_unresolvable`、步骤错、登录态失效（`errorCode` 指向变量/登录） → 结合 `errorMessage` 和真实日志改 `promptContent` 或补配变量。**登录态用例特别注意浏览器态快照的降级**：`LOCAL_STORAGE`/`SESSION_STORAGE` 现改为入口文档创建时种植；入口 JS 首跳 SSO（客户端跳转）已能正确种植、不再报 `browser_state_inject_failed`，只有入口服务器直接 302 跳走（入口文档从未创建）才降级为**执行日志告警**并继续执行（不翻转终态）。所以遇到「token 没生效/跳转异常」，先看日志里有没有浏览器态降级告警与最终落地 origin，别一律当成注入硬失败；配置格式错（入口 URL 空）才是硬失败。
    - (b) **文档落后 / 系统改版**：日志显示系统实际行为与文档不符（真实文案/入口/菜单结构不同） → 按真实行为改用例，差异记入 `changes.md`「文档差异」节。**被测系统本身也在迭代时会周期性产生这类过期用例**：入口/页面被拆分或改名、旧按钮文案消失、筛选维度被移除。遇到「元素找不到 / 断言的文案不再出现」，先看终态截图与 dump 确认页面真实结构，再改用例；不要因为旧用例曾经通过就认为系统坏了。下面「系统与文档同步」列了 aitestui 平台自身近期几处改版，仅当被测对象就是 aitestui（或与其同构的系统）时直接对照，其余系统以实测为准。
    - (c) **附件配置问题**：`variable_file_missing`，或 `missing_variable` 指向附件变量名 → **不是用例文本问题**，提示用户到平台补传/替换附件变量（见「附件变量类功能」门禁），**不要改用例瞎重试**。
    - (d) **执行端 / 平台问题**：`errorCode` 为 `runner_initialization_failed`（执行机领到任务后准备本地目录 / 日志锚点失败，**用例尚未开始**，`failureResponsibility=runner`、`failurePhase=setup`、`failureScope=system`）、`runner_crashed`、`browser_unavailable`、`model_service_unavailable`、`user_credits_insufficient` 等 → **不是用例问题，绝不改用例**：初始化失败提示重启测试机后重跑（云执行反馈平台），积分不足提示充值，其余按 `errorMessage` 判断是执行机还是平台侧。**共用测试机场景**：若 token 刚被改过、attempt 报 `runner_token_rotated`，是配置变更终止了本项目在跑的任务，属配置问题，重新派单即可。attempt 长时间停在 `running` 且不出终态也属执行端异常，标 `needs_human`，**不触发下面的改用例熔断**。
+   - **存储上传失败**：`errorCode=artifact_upload_failed` 表示自定义存储不可达、凭证失效或上传接口返回不合规——平台 **fail-closed**（本次执行失败、不回落到公网默认存储，费用照收），**不是用例问题、绝不改用例**。提示项目 Admin 用平台「项目 → 配置 → 存储 → 测试链路」定位卡点，核对三方可达与测试机版本；存储故障时连失败日志包也可能传不上去，只剩 DB 里的终止原因可查，不要因此反复重跑烧积分。
    - (e) **视觉 UI 错误**：`errorCode=visual_ui_error`（`failureResponsibility=test`、`failurePhase=execute`、`failureScope=case`）→ 平台 AI 判定终态或过程出现**明显 UI 变形/错误**，用例判失败、不自动重试。这是**真实差异导致的失败**（区别于纯告警）：先看报告里的差异对比图与 `diffCause`，确认是系统改版/真 UI 缺陷还是用例过时——按真实行为改用例或记入 `changes.md`；图片从已加载变为空白/破图是确定性 `ui_error`，别当成噪声。数据内容变化判通过、其余样式更新/模型不确定只告警，都不进这一类。
    **绝不因失败就判「系统有 bug」而挂起**（除非用户另行说明）；但执行端 / 平台失败与视觉 UI 错误要如实指出，别硬塞成普通用例问题。日志读不到且 `errorMessage` 也空 → 不得猜着改，标 `needs_human`。
 5. **改完重跑**：改后重新 `POST /test-cases/import`（按 code 覆盖），再 `POST /test-runs/batch-run` 只跑这些 caseIds。循环到通过。
@@ -328,6 +332,8 @@ Content-Type: application/json
 | CI/CD 与通知拆成独立配置页 | 断言「单个巡检页里有 CI/CD、通知、排程三个标签」 | CI/CD 与通知各自是独立配置子页，排程字段也随页面调整 |
 | 运行来源筛选与调试链路移除 | 断言「按来源筛选执行记录」「点调试逐步执行」 | 执行记录不再有运行来源筛选；单条执行走普通执行端点，没有逐步调试链路 |
 | 浏览器原生弹窗可确定性处理 | 断言里把 alert/confirm/prompt 当成「看图点确定」，或干脆不测原生弹窗 | 平台可设置原生弹窗应答（确定/取消、prompt 输入）并确定性断言弹窗文案/类型；用例写明「点确定/取消」与弹窗文案即可，见 `references/case-rules.md` |
+| 实时状态改走 WebSocket 快照 | 断言或脚本里找 SSE 订阅、`/events` 端点，或写「每 5 秒刷新余额/状态」 | 浏览器端改为 WebSocket 权威快照 + 重连拉初始化；请求-响应仍走 HTTP。本 skill 只走 HTTP，日志按 `GET /test-runs/<id>/logs?after=` 按需读 |
+| 项目存储可覆盖、接入凭证仅 Admin 可见 | 断言截图/日志固定在公网域名，或写「普通成员复制启动命令」 | 项目可配置自定义存储，产物地址由服务端随构件下发 `previewUrl`；Runner Token 的查看/生成/轮换仅项目 Admin 可用 |
 
 > 这张表只是**省一次试错的线索**，不能替代证据。是否真的过期，仍以本次执行的终态截图、dump 与日志为准；拿不准就按文档落后处理并记入 `changes.md`，不要猜着改、更不要据此判系统 bug。
 
@@ -340,7 +346,7 @@ Content-Type: application/json
 
 **① 执行情况总结**：本次接入了多少条用例、分哪几批、通过/失败/转人工各多少、总消耗积分（读 `summary.md` 与各 run 的 `total/passed/failed`）。计划条数与实际条数不一致时（页面去重后少于 N），用大白话说明「因为功能经过的页面有重叠，合并了重复用例，实际生成 M 条、已覆盖全部页面」。有 `needs_human` 的如实点出卡点，不掩盖；有「因附件未确认而跳过的功能点」一并列出，说明这批用例没覆盖它们。
 
-**② 运行结果截图（三批各一张，来自平台执行产物，不自己截图）**：从**每批**对应的 runId 取 `GET /test-runs/<runId>/artifacts`，筛 `type='screenshot'` 的构件，用其 `objectKey` 拼 `https://static.appkc.com/<objectKey>` 得到被测页面截图 URL。这是 Midscene 执行用例时平台自动截的**被测页面**图，全程 API 拉取，**不自己开浏览器、不自己截图**。要点：
+**② 运行结果截图（三批各一张，来自平台执行产物，不自己截图）**：从**每批**对应的 runId 取 `GET /test-runs/<runId>/artifacts`，筛 `type='screenshot'` 的构件，**优先用其 `previewUrl`**（自定义存储项目由服务端解析），为空才用 `objectKey` 拼 `https://static.appkc.com/<objectKey>`（全局默认存储），得到被测页面截图 URL。这是 Midscene 执行用例时平台自动截的**被测页面**图，全程 API 拉取，**不自己开浏览器、不自己截图**。要点：
 - 按**实际执行的批次**取：跑了三批就三张（冒烟/核心/全量各一张），只跑一批（如「10 条核心」）就一张，不硬凑三张。
 - 每批取哪张：优先取该批**通过用例**的 screenshot（截图更有代表性）；按 `attemptId` 关联 `attempts[]` 挑。若该批无任何 screenshot 构件（如执行失败未落图），就跳过这张并在总结里说明，不要编造 URL。
 - 在回复里以图片形式呈现（能内联就内联，不能就给出图片 URL）。
@@ -354,7 +360,7 @@ Content-Type: application/json
 
 **④ 下一步引导（生成更多用例）**：主动给用户一条继续的路，例如："这批跑通后，可以再让我『基于同一份文档补充负向用例』或『再初始化下一批核心用例』，我会沿用现有项目和环境接着生成。" 有 `changes.md` 文档差异时，顺带提示哪些文档已过时、是否要按真实行为修订。**若有待补附件的功能点，这里补一句大白话指引**：告诉用户配好附件后说一声，就能把这批没覆盖的上传/导入类用例补上。
 
-**硬约束**：链接和截图 URL 只来自平台真实返回（artifacts 的 objectKey、查回来的数字 id），**不拼凑、不猜测**；拿不到就如实说明，不编造地址给用户点。
+**硬约束**：链接和截图 URL 只来自平台真实返回（artifacts 的 `previewUrl`/`objectKey`、查回来的数字 id），**不拼凑、不猜测**；拿不到就如实说明，不编造地址给用户点。
 
 ## 产物（output/<run>/）
 
@@ -365,7 +371,7 @@ Content-Type: application/json
 | `case-ids.json` | 用例 code → 平台 caseId 映射 |
 | `runs/<runId>-<attemptId>/` | 每次尝试的 attempt 摘要、日志/报告（本地路径或云 URL）、修正历史 |
 | `changes.md` | 文档差异 + 接口/平台改造需求 |
-| `summary.md` | 通过统计、`needs_human` 清单、导入结果、总积分消耗、数量决策、**待补附件的功能点清单**、各批截图 URL 与结果链接（最终交付的留痕） |
+| `summary.md` | 通过统计、`needs_human` 清单、导入结果、总积分消耗、数量决策、**待补附件的功能点清单**、自定义存储核对结果、各批截图 URL 与结果链接（最终交付的留痕） |
 
 登录态（账号密码/令牌/Cookie）**只在平台变量里加密存储**，skill 侧产物不保存明文凭据。
 
@@ -373,7 +379,7 @@ Content-Type: application/json
 
 - **只用 aitestui 能力，skill 不自己开浏览器访问/登录被测站点、不识别验证码、不本地执行用例**；打开页面/启动应用、登录、断言、出报告全是平台 runner 的事。
 - **项目类型先判对**：缺省 web；桌面/移动项目（windows/computer/android）建项目时显式传 `targetType`，服务端强制 local。桌面项目不做网络探活、不写 URL 变量，入口写应用名/路径而非 `/path`。接入命令必须带**与项目类型一致的 `--target-type`**——不带 runner 会按 web 上报、领不到桌面任务；派单严格相等匹配，Mac runner 领不到 Windows 单。
-- **仅两处例外，都不算「自己干活」**：① **网络探活（只对 web 项目）**——web 明显私网地址（localhost/127./10./172.16-31./192.168./169.254./::1 等）直接判内网、跳过探活；其余 web 地址才允许两条 curl（本地直连 + 平台 `/proxy`）判定，只取 HTTP 连通性，不登录、不断言、不看页面内容；桌面/移动项目跳过整段探活。② **按需准备本地测试机**——判为内网/本地项目且无在线机时，**先问是否已有可共用的测试机**（多项目共用同一 Runner Token，`GET` 源项目 token + `PUT /projects/<id>/runner-token` 填到本项目，仅 Admin、同值幂等、改值会终止本项目在跑任务）；确实没有再用大白话询问用户是否要在本机安装并启动测试机程序；同意才在当前机器执行 `npx aitestuirunner join`（先确认这台机器能访问内网/启动被测应用、后台启动、token 不回显、只做接入准备不代替执行用例），不同意就把命令给用户自己决定装在哪台。有在线机就复用、不折腾用户；不猜测网络。共用机器只记在主项目名下，别的项目列表查不到属正常，不据此误判「无测试机」。
+- **仅两处例外，都不算「自己干活」**：① **网络探活（只对 web 项目）**——web 明显私网地址（localhost/127./10./172.16-31./192.168./169.254./::1 等）直接判内网、跳过探活；其余 web 地址才允许两条 curl（本地直连 + 平台 `/proxy`）判定，只取 HTTP 连通性，不登录、不断言、不看页面内容；桌面/移动项目跳过整段探活。② **按需准备本地测试机**——判为内网/本地项目且无在线机时，**先问是否已有可共用的测试机**（多项目共用同一 Runner Token，`GET` 源项目 token + `PUT /projects/<id>/runner-token` 填到本项目，**查看/生成/轮换均仅项目 Admin**、同值幂等、改值会终止本项目在跑任务；普通成员 403 就请 Admin 操作）；确实没有再用大白话询问用户是否要在本机安装并启动测试机程序；同意才在当前机器执行 `npx aitestuirunner join`（先确认这台机器能访问内网/启动被测应用、后台启动、token 不回显、只做接入准备不代替执行用例），不同意就把命令给用户自己决定装在哪台。有在线机就复用、不折腾用户；不猜测网络。共用机器只记在主项目名下，别的项目列表查不到属正常，不据此误判「无测试机」。
 - **平台身份用用户给的 PAT，Bearer 直调 API**；不引导浏览器登录平台、不读 runner/.env、不做探索式探测。
 - **登录态走平台 secret 变量 API**（单条 add/edit 支持 secret，batch 不支持）；凭据不进用例、不进产物、不回显、不外发。
 - **不改平台代码、不改平台接口**；改造需求只记录到 `changes.md`。
@@ -386,5 +392,8 @@ Content-Type: application/json
 - **失败不判系统 bug**（除非用户明确说），按真实行为改用例到全过；同 code 3 次熔断转人工。
 - **范围按用户指定**：给了数量/层级只做指定范围，缺省才三批全量。
 - **积分成本与定量**：生成前 `GET /credits/me` 查一次余额定 N（用户显式数量优先，否则 `min(100, 10+floor(balance/500)*10)`，失败兜底 10 条）；单次批量硬顶 100、单执行任务 ≤ 50 条。反复重跑持续扣费，熔断避免无底洞。
-- **最终交付**：总结 + 每批一张被测页截图（artifacts 的 screenshot 拼 `https://static.appkc.com/<objectKey>`，全部 API 拉取，不自己截图）+ 结果链接（单用例→`history/<runId>`，多用例→`cases`，数字 id）+ 下一步生成更多用例的引导；截图/链接只来自平台真实返回，拿不到如实说、不编造。
+- **最终交付**：总结 + 每批一张被测页截图（artifacts 的 screenshot 优先用 `previewUrl`，为空才拼 `https://static.appkc.com/<objectKey>`，全部 API 拉取，不自己截图）+ 结果链接（单用例→`history/<runId>`，多用例→`cases`，数字 id）+ 下一步生成更多用例的引导；截图/链接只来自平台真实返回，拿不到如实说、不编造。
+- **实时状态不接 WebSocket、也不找 SSE**：平台浏览器端用 WebSocket 权威快照推送执行状态与积分，本 skill 用 PAT 无头调 API，终态仍 `GET /test-runs/get?id=` 轮询、日志按需走 `GET /test-runs/<id>/logs?after=`；不要订阅已移除的用户端 SSE 端点，也不要把浏览器的重连逻辑搬进 skill。
+- **项目自定义存储只核对、不代配置**：密钥由项目 Admin 在平台填写并测链路，skill 不代填密钥、不擅自保存或启停配置；启用后产物地址优先用 artifacts 的 `previewUrl`，不做域名重拼。执行前核对测试机版本与三方可达（含 https 预览源），切换存储后旧基线/附件可能不可达，需用户重建或重传。
+- **存储失败不是用例问题**：`artifact_upload_failed` 一律 fail-closed（不回落公网默认、费用照收），提示 Admin 测链路，不改用例、不盲目重跑；这类失败可能连失败日志包都传不上去，以 DB 终止原因为准。
 - 全程中文用例、断言结尾；不写死域名/凭据/易变数值。
